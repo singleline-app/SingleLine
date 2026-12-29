@@ -2,19 +2,20 @@
 // המפתח כאן ציבורי. ההרשאות נאכפות בשרת (RLS), לא במסך. מורידים רק מה שהשתנה, כדי לחסוך תעבורה.
 import * as db from './db.js';
 import * as S from './store.js';
-const CFG = 'ptk.sb', PATH = { clean: 'v2/', marked: 'n/' }, LV = { admin: 9, edit: 3, mark: 2, view: 1 };
+const CFG = 'singleline.cloud', PATH = { clean: ['v2/', '.pdf'], marked: ['n/', '.pdf'], xp: ['v2/', '.xlsx'], xn: ['n/', '.xlsx'] }, at = (k, w) => PATH[w][0] + k + PATH[w][1], LV = { admin: 9, edit: 3, mark: 2, view: 1 };
 export const ROLES = { view: 'צפייה בלבד', mark: 'צפייה וסימון על תוכניות', edit: 'עריכה מלאה', admin: 'מנהל' };
-export const st = { user: null, role: null, msg: 'לא מחובר', busy: false, wait: 0 };
+export const st = { user: null, role: null, msg: 'לא מחובר', busy: false, wait: 0, down: false };
 let sb = null, onStatus = () => {}, lib, timer = 0;
 export const listen = f => { onStatus = f; };
 const say = m => { st.msg = m; onStatus('status'); };
 export const config = () => { try { return JSON.parse(localStorage.getItem(CFG) || '{}'); } catch { return {}; } };
 export const isAdmin = () => st.role === 'admin';
-const HE = [[/invalid login/i, 'האימייל או הסיסמה שגויים'], [/email exists/, 'האימייל הזה כבר קיים'], [/bad email/, 'כתובת האימייל לא תקינה'], [/password too short|at least 6|weak/i, 'הסיסמה קצרה או חלשה מדי. צריך 8 תווים לפחות.'], [/not allowed|row-level security/i, 'אין לך הרשאה לפעולה הזאת'], [/failed to fetch|network/i, 'אין חיבור לאינטרנט'], [/same.*password|different from the old/i, 'זו הסיסמה הקיימת. בחר סיסמה אחרת.'], [/schema cache|does not exist|could not find/i, 'צריך להריץ פעם אחת את supabase.sql בענן']];
+const NET = /failed to fetch|network|load failed|fetch failed|paused/i;
+const HE = [[/invalid login/i, 'האימייל או הסיסמה שגויים'], [/email exists/, 'האימייל הזה כבר קיים'], [/bad email/, 'כתובת האימייל לא תקינה'], [/password too short|at least 6|weak/i, 'הסיסמה קצרה או חלשה מדי. צריך 8 תווים לפחות.'], [/not allowed|row-level security/i, 'אין לך הרשאה לפעולה הזאת'], [/failed to fetch|network|load failed|fetch failed/i, 'אין תשובה מהענן. בדוק את החיבור לאינטרנט.'], [/same.*password|different from the old/i, 'זו הסיסמה הקיימת. בחר סיסמה אחרת.'], [/schema cache|does not exist|could not find/i, 'צריך להריץ פעם אחת את supabase.sql בענן']];
 export const he = e => { const m = String(e?.message || e); return (HE.find(x => x[0].test(m)) || [0, m])[1]; };
 const chk = r => { if (r.error) throw Object.assign(new Error(he(r.error)), { code: r.error.code }); return r.data; };
 const load = () => window.supabase ? Promise.resolve() : (lib ||= new Promise((ok, no) => { const e = document.createElement('script'); e.src = 'lib/supabase.js'; e.onload = ok; e.onerror = () => { lib = null; no(new Error('ספריית הענן לא נטענה')); }; document.head.append(e); }));
-async function client() { const c = config(); if (!c.url || !c.key) return null; await load(); return sb ||= window.supabase.createClient(c.url, c.key, { auth: { storageKey: 'ptk.auth' } }); }
+async function client() { const c = config(); if (!c.url || !c.key) return null; await load(); return sb ||= window.supabase.createClient(c.url, c.key, { auth: { storageKey: 'singleline.auth' } }); }
 const jwtRole = k => { try { return JSON.parse(atob(k.split('.')[1])).role; } catch { return ''; } };
 export function setConfig(url, key) {
   url = url.trim().replace(/\/+$/, '').replace(/\/rest\/v1$/, ''); key = key.trim();
@@ -30,7 +31,7 @@ export function takeInvite() {
 export async function start() {
   const m = await db.get('kv', 'me').catch(() => null);
   if (m && config().url) { Object.assign(S.me, m); st.role = m.role; }
-  try { const c = await client(); if (!c) return; const { data } = await c.auth.getSession(); if (data.session) await enter(data.session.user); else if (m) await forget(); } catch { say('אין חיבור לענן כרגע. הנתונים במכשיר זמינים.'); }
+  try { const c = await client(); if (!c) return; const { data, error } = await c.auth.getSession(); if (data?.session) await enter(data.session.user); else if (error && /retryable|fetch|network|timeout/i.test(error.name + error.message)) throw error; else if (m) await forget(); } catch { st.down = true; say('אין חיבור לענן כרגע. הנתונים במכשיר זמינים.'); onStatus('down'); }
 }
 const forget = async () => { await db.del('kv', 'me'); Object.assign(S.me, { id: 'local', name: '', level: S.D.base?.cloud ? 1 : 9, notes: true }); st.user = st.role = null; };
 export async function login(email, password) {
@@ -38,13 +39,18 @@ export async function login(email, password) {
   const { data, error } = await c.auth.signInWithPassword({ email: email.trim(), password }); if (error) throw new Error(he(error));
   await enter(data.user, true);
 }
+// מוחק רק את מה ששייך לאפליקציה הזו. אפליקציות אחרות באותו אתר לא נפגעות. החיבור לענן נשאר, כדי שאפשר יהיה להיכנס שוב
+export async function wipeApp() {
+  for (const s of ['kv', 'files', 'items']) await db.clear(s); for (const k of Object.keys(localStorage)) if (k.startsWith('singleline.') && k !== CFG) localStorage.removeItem(k);
+  for (const k of await caches.keys()) if (k.startsWith('singleline-')) await caches.delete(k); const mine = new URL('./', location.href).href; for (const r of await navigator.serviceWorker?.getRegistrations() || []) if (r.scope === mine) await r.unregister(); location.reload();
+}
 export async function logout(wipe) {
   if (sb) await sb.auth.signOut({ scope: 'local' }); await forget(); say('מנותק');
-  if (wipe) { for (const s of ['kv', 'files', 'items']) await db.clear(s); location.reload(); }
+  if (wipe) await wipeApp();
 }
 async function enter(user, fresh) {
   st.user = user; const { data, error } = await sb.from('members').select('role,name,notes').eq('user_id', user.id).maybeSingle();
-  if (error) { say(he(error)); if (fresh) throw new Error(he(error)); return; }
+  if (error) { if (NET.test(error.message)) { st.down = true; onStatus('down'); } say(he(error)); if (fresh) throw new Error(he(error)); return; }
   if (!data) { st.role = null; S.me.level = 0; say('המשתמש לא מורשה. המנהל צריך להוסיף אותו.'); return; }
   const old = await db.get('kv', 'me').catch(() => null), full = !old || old.id !== user.id || old.role !== data.role || old.notes !== data.notes;
   st.role = data.role; Object.assign(S.me, { id: user.id, name: data.name, level: LV[data.role] || 1, notes: data.notes || data.role === 'admin', role: data.role });
@@ -53,12 +59,12 @@ async function enter(user, fresh) {
   // עריכות שנעשו במכשיר לפני הכניסה עוברות לבעלות המשתמש
   for (const it of S.items.values()) if (it.owner === 'local') { it.owner = user.id; it.dirty ||= Date.now(); await db.put('items', it.id, it); }
   await folks(); S.build(); say('מחובר'); await sync(true); onStatus('user');
-  clearInterval(timer); timer = setInterval(() => { if (!document.hidden) sync(); }, 90000);
+  clearInterval(timer); timer = setInterval(() => { if (!document.hidden) sync(); }, 300000);
 }
 export async function folks() { const { data } = await sb.rpc('people'); if (data) { S.people.clear(); data.forEach(p => S.people.set(p.user_id, p)); } }
 
 let running = null, again = false, tm = 0;
-export const sync = first => { if (!st.role || !sb) return Promise.resolve(); if (running) { again = true; return running; } return running = (async () => { try { await push(); await pullItems(first); if (first) await pullBase(); st.wait = [...S.items.values()].filter(i => i.dirty && !i.bad).length; say(st.wait ? `${st.wait} שינויים ממתינים לעלות` : 'מעודכן'); } catch (e) { st.wait = [...S.items.values()].filter(i => i.dirty).length; say(he(e)); } finally { running = null; if (again) { again = false; later(); } } })(); };
+export const sync = first => { if (!st.role || !sb) return Promise.resolve(); if (running) { again = true; return running; } return running = (async () => { try { await push(); await pullBase(); await pullItems(first); st.down = false; st.wait = [...S.items.values()].filter(i => i.dirty && !i.bad).length; say(st.wait ? `${st.wait} שינויים ממתינים לעלות` : 'מעודכן'); } catch (e) { st.wait = [...S.items.values()].filter(i => i.dirty).length; say(he(e)); if (NET.test(String(e?.message || e))|| /אין תשובה/.test(String(e?.message))) { st.down = true; onStatus('down'); } } finally { running = null; if (again) { again = false; later(); } } })(); };
 const later = () => { clearTimeout(tm); tm = setTimeout(() => sync(), 700); };
 S.setPush(later);
 async function push() {
@@ -92,29 +98,29 @@ export const needsPublish = async () => { if (!isAdmin() || !S.D.base || S.D.bas
 const inCloud = new Set();
 async function listDir(d) { const o = []; for (let off = 0; ; off += 1000) { const l = chk(await sb.storage.from('plans').list(d, { limit: 1000, offset: off })); o.push(...l.filter(x => x.id)); if (l.length < 1000) break; } return o; }
 async function upFile(k, w) {
-  const p = PATH[w] + k + '.pdf'; if (inCloud.has(p)) return; const b = await db.get('files', k); if (!b) return;
-  const r = await sb.storage.from('plans').upload(p, b, { contentType: 'application/pdf', cacheControl: '31536000' }); if (r.error && !/exists|duplicate/i.test(r.error.message)) throw r.error; inCloud.add(p);
+  const p = at(k, w); if (inCloud.has(p)) return; const b = await db.get('files', k); if (!b) return;
+  const r = await sb.storage.from('plans').upload(p, b, { contentType: w[0] === 'x' ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'application/pdf', cacheControl: '31536000' }); if (r.error && !/exists|duplicate/i.test(r.error.message)) throw r.error; inCloud.add(p);
 }
 export async function publish() {
   if (!isAdmin()) throw new Error('רק המנהל יכול לפרסם'); const d = S.D.base; if (st.busy || !d) return; st.busy = true;
   try {
-    for (const w of ['clean', 'marked']) (await listDir(PATH[w].slice(0, -1))).forEach(x => inCloud.add(PATH[w] + x.name));
-    const need = d.files.flatMap(f => ['clean', 'marked'].filter(w => f[w] && !inCloud.has(PATH[w] + f[w] + '.pdf')).map(w => [f[w], w])); let n = 0;
+    for (const w of ['v2', 'n']) (await listDir(w)).forEach(x => inCloud.add(w + '/' + x.name));
+    const need = d.files.flatMap(f => ['clean', 'marked'].filter(w => f[w] && !inCloud.has(at(f[w], w))).map(w => [f[w], w])); const xs = d.meta.src || {}; for (const [k, w] of [[xs.panels, 'xp'], [xs.notes, 'xn']]) if (k && !inCloud.has(at(k, w))) need.push([k, w]); let n = 0;
     for (const [k, w] of need) { say(`מעלה קבצים ${++n} מתוך ${need.length}`); if (!await db.get('files', k)) throw new Error('קובץ חסר במכשיר. טען שוב את התיקייה.'); await upFile(k, w); }
     say('מעדכן נתונים'); const now = Date.now(), row = (id, x) => ({ id: 'v2:' + id, data: x, updated_at: now, deleted: false });
-    chk(await sb.from('entities').upsert(PARTS.map(p => row(p, { rows: d[p] })))); chk(await sb.from('entities').upsert(row('meta', d.meta))); say(`פורסם. ${need.length} קבצים הועלו.`);
+    chk(await sb.from('entities').upsert(PARTS.map(p => row(p, { rows: d[p] })))); chk(await sb.from('entities').upsert(row('meta', d.meta))); await S.absorb(); say(`פורסם. ${need.length} קבצים הועלו.`);
   } catch (e) { say('הפרסום נכשל: ' + he(e)); throw new Error(he(e)); } finally { st.busy = false; }
 }
 // קבצים בענן שאף גיליון לא משתמש בהם יותר
 export async function orphans() {
-  const use = new Set(); for (const f of S.D.base?.files || []) for (const w of ['clean', 'marked']) if (f[w]) use.add(PATH[w] + f[w] + '.pdf'); for (const i of S.items.values()) if (i.kind === 'file') for (const w of ['clean', 'marked']) if (i.data.f?.[w]) use.add(PATH[w] + i.data.f[w] + '.pdf');
+  const use = new Set(); for (const f of S.D.base?.files || []) for (const w of ['clean', 'marked']) if (f[w]) use.add(at(f[w], w)); const xs = S.D.meta?.src || {}; if (xs.panels) use.add(at(xs.panels, 'xp')); if (xs.notes) use.add(at(xs.notes, 'xn')); for (const i of S.items.values()) if (i.kind === 'file') for (const w of ['clean', 'marked']) if (i.data.f?.[w]) use.add(at(i.data.f[w], w));
   const o = []; for (const d of ['', 'v2', 'n']) for (const x of await listDir(d)) { const p = (d ? d + '/' : '') + x.name; if (!use.has(p)) o.push({ p, size: x.metadata?.size || 0 }); } return o;
 }
 export const removeFiles = async p => chk(await sb.storage.from('plans').remove(p));
 export async function fetchFile(key, w = 'clean') {
   const l = await db.get('files', key); if (l) return l;
   if (!st.role || !sb) throw new Error('הקובץ לא נמצא במכשיר. צריך להתחבר לענן או לטעון את התיקייה.');
-  const { data, error } = await sb.storage.from('plans').download(PATH[w] + key + '.pdf'); if (error) throw new Error('הורדת הקובץ נכשלה. בדוק את החיבור לאינטרנט.');
+  const { data, error } = await sb.storage.from('plans').download(at(key, w)); if (error) throw new Error('הורדת הקובץ נכשלה. בדוק את החיבור לאינטרנט.');
   try { await db.put('files', key, data); } catch { /* אין מקום במכשיר, מציגים בלי לשמור */ } return data;
 }
 export const team = {

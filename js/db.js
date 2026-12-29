@@ -1,6 +1,6 @@
 // אחסון מקומי במכשיר. kv: נתונים והגדרות, files: קובצי PDF לפי טביעת אצבע (sha-256), items: עריכות, סימונים ורשימות
 const open = new Promise((res, rej) => {
-  const r = indexedDB.open('panels-v2', 2);
+  const r = indexedDB.open('singleline', 1);
   r.onupgradeneeded = () => { for (const s of ['kv', 'files', 'items']) if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s); };
   r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); res(r.result); }; r.onerror = () => rej(r.error);
 });

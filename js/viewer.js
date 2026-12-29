@@ -7,7 +7,7 @@ import { pdfLib, send } from './exporter.js';
 pdfjs.GlobalWorkerOptions.workerSrc = new URL('../lib/pdf.worker.min.mjs', import.meta.url).href;
 const V = { doc: null, page: null, tok: 0, sel: new Set(), tool: '', pg: 1 };
 const norm = t => String(t).toLowerCase().replace(/[\s_"']/g, '');
-const LG = (k, d) => { try { return JSON.parse(localStorage.getItem('v3.' + k)) ?? d; } catch { return d; } }, LP = (k, v) => localStorage.setItem('v3.' + k, JSON.stringify(v));
+const LG = (k, d) => { try { return JSON.parse(localStorage.getItem('singleline.' + k)) ?? d; } catch { return d; } }, LP = (k, v) => localStorage.setItem('singleline.' + k, JSON.stringify(v));
 // העדפות תצוגה במכשיר הזה: מי מוסתר, אילו סימונים מוסתרים, והסגנון האחרון
 const hideWho = new Set(LG('hw', [])), hideOne = new Set(LG('ho', [])), style = LG('st', { c: '#d32020', w: 3, fs: 20, o: 1, fl: false, share: false });
 let clip = [], showAll = true;

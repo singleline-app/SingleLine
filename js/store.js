@@ -23,10 +23,15 @@ export function build() {
   for (const it of items.values()) if (kinds[it.kind]) { if (it.deleted && !it.data?.wipe) { if (it.data) kinds[it.kind].push(it); } else if (!it.deleted) kinds[it.kind].push(it); }
   const merge = (list, kind, idf) => {
     const m = new Map(), n = new Map(); for (const x of list) { let k = idf(x); if (n.has(k)) { const c = n.get(k) + 1; n.set(k, c); k += '#' + c; } else n.set(k, 1); m.set(k, { ...x, key: k }); }
+    for (const x of m.values()) x.bk = x.key;
+    // לוח שנוסף או ששמו שונה באפליקציה, ואחר כך נכנס לאקסל: מתחברים לשורה שלו במקום להכפיל
+    const alias = it => { const f = it.data.f || {}; if (kind === 'note') return it.data.add && f.n != null ? String(f.n) : ''; if (kind !== 'panel' || !f.name) return ''; return (f.bld ?? it.data.key.split('|')[0]) + '|' + f.name; };
+    const used = new Set(kinds[kind].filter(i => !i.data.add && m.has(i.data.key)).map(i => i.data.key));
     for (const it of kinds[kind]) {
-      const k = it.data.key, base = m.get(k); if (!base && !it.data.add) { if (!it.deleted) continue; }
-      const v = { ...(base || {}), ...it.data.f, key: k, it, added: !!it.data.add };
-      if (it.deleted) { if (base || it.data.add) D.trash.push({ kind, it, v }); m.delete(k); } else m.set(k, v);
+      const k = it.data.key; let bk = m.has(k) ? k : '', base = m.get(k); if (!base && !it.deleted) { const a = alias(it); if (a && m.has(a) && !used.has(a)) { bk = a; base = m.get(a); used.add(a); } }
+      if (!base && (!it.data.add || it.data.ab)) continue;
+      const v = { ...(base || {}), ...it.data.f, key: k, bk: base?.bk || '', it, added: !!it.data.add && !base };
+      if (it.deleted) { D.trash.push({ kind, it, v }); m.delete(k); } else if (bk && bk !== k) { const e = [...m].map(x => x[0] === bk ? [k, v] : x); m.clear(); e.forEach(x => m.set(...x)); } else m.set(k, v);
     }
     return [...m.values()];
   };
@@ -35,6 +40,17 @@ export function build() {
   D.panelBy = new Map(D.panels.map(p => [p.key, p])); D.fileBy = new Map(D.files.map(f => [f.id, f])); D.noteBy = new Map(D.notes.map(n => [n.n, n]));
   D.idx = D.panels.map(p => index(p, p.files.map(id => { const f = D.fileBy.get(id); return f ? f.title + ' ' + (f.panels || '') : ''; }).join(' ')));
   D.meta = b.meta; D.ok = !!(D.panels.length || D.files.length);
+}
+const same = (a, b) => JSON.stringify(typeof a === 'string' ? a.trim() : a ?? '') === JSON.stringify(typeof b === 'string' ? b.trim() : b ?? '');
+// שדות שהאקסל כבר מעודכן בהם יורדים משכבת העריכות. מכאן והלאה שינוי באקסל שוב קובע
+export async function absorb() {
+  const b = D.base, out = []; if (!b) return; const row = { panel: new Map(), note: new Map(), file: new Map() }; { const n = new Map(); for (const p of b.panels) { let k = keyOf(p); const c = (n.get(k) || 0) + 1; n.set(k, c); if (c > 1) k += '#' + c; row.panel.set(k, p); } } for (const x of b.notes) row.note.set(String(x.n), x); for (const x of b.files) row.file.set(x.id, x);
+  for (const [kind, L] of [['panel', D.panels], ['note', D.notes], ['file', D.files]]) for (const v of L) {
+    const it = v.it, x = it && v.bk && row[kind].get(v.bk); if (!x) continue; const moved = v.bk !== it.data.key, f = {}; for (const [k, y] of Object.entries(it.data.f || {})) if (!same(y, x[k]) || (moved && ['name', 'bld', 'n'].includes(k))) f[k] = y;
+    if (Object.keys(f).length === Object.keys(it.data.f || {}).length && (!it.data.add || it.data.ab)) continue; const left = Object.keys(f).filter(k => !(moved && ['name', 'bld', 'n'].includes(k))).length;
+    out.push(!left && !moved ? { ...it, deleted: true, data: { ...it.data, wipe: true } } : { ...it, data: { ...it.data, f, ...(it.data.add ? { ab: true } : {}) } });
+  }
+  if (out.length) await save(out, '', { hist: false }); return out.length;
 }
 export async function setBase(b) { D.base = b; await db.put('kv', 'data', b); build(); emit('data'); }
 
