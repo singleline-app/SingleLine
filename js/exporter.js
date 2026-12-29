@@ -18,14 +18,14 @@ export async function tableXlsx(name, cols, rows, title) { return new File([awai
 const iso = t => String(t).replace(/[A-Za-z0-9][A-Za-z0-9.\-+/]*[A-Za-z0-9]/g, m => '\u2066' + m + '\u2069');
 function wrap(g, t, w) { const out = []; for (const para of String(t).split('\n')) { let l = ''; for (let wd of para.split(/\s+/)) { while (g.measureText(wd).width > w && wd.length > 4) { let n = wd.length - 1; while (n > 2 && g.measureText(wd.slice(0, n)).width > w) n--; if (l) { out.push(l); l = ''; } out.push(wd.slice(0, n)); wd = wd.slice(n); } const nl = l ? l + ' ' + wd : wd; if (g.measureText(nl).width > w && l) { out.push(l); l = wd; } else l = nl; } out.push(l); } return out; }
 export async function tablePdf(title, cols, rows) {
-  const { PDFDocument } = await pdfLib(), doc = await PDFDocument.create(), W = 2339, H = 1654, M = 70, fs = cols.length > 11 ? 20 : 25, lh = fs * 1.32, pad = 10, f = `${fs}px Arial, "Segoe UI", sans-serif`;
+  const { PDFDocument } = await pdfLib(), doc = await PDFDocument.create({ updateMetadata: false }), W = 2339, H = 1654, M = 70, fs = cols.length > 11 ? 20 : 25, lh = fs * 1.32, pad = 10, f = `${fs}px Arial, "Segoe UI", sans-serif`;
   const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = W; c.height = H; const sum = cols.reduce((a, x) => a + x.w, 0), cw = cols.map(x => x.w / sum * (W - 2 * M)); let y = 0, n = 0; const pages = [];
   const cell = (L, x, w, y0, bold) => { g.font = bold ? 'bold ' + f : f; g.textAlign = 'right'; g.direction = 'rtl'; L.forEach((t, i) => g.fillText(iso(t), x - pad, y0 + pad + lh * (i + .78))); };
   const row = (vals, head, alt) => {
     g.font = head ? 'bold ' + f : f; const L = vals.map((v, i) => wrap(g, v, cw[i] - 2 * pad)), h = Math.max(...L.map(l => l.length)) * lh + 2 * pad; if (!head && y + h > H - 90) { flush(); begin(); }
     g.fillStyle = head ? '#1b3455' : alt ? '#f4f6fa' : '#fff'; g.fillRect(M, y, W - 2 * M, h); g.strokeStyle = '#c9d2df'; g.lineWidth = 1.5; let x = W - M; L.forEach((l, i) => { g.strokeRect(x - cw[i], y, cw[i], h); g.fillStyle = head ? '#fff' : '#16202e'; cell(l, x, cw[i], y, head || i === cols.findIndex(z => z.b)); x -= cw[i]; }); y += h;
   };
-  const begin = () => { g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.fillStyle = '#16202e'; g.direction = 'rtl'; g.textAlign = 'right'; g.font = 'bold 38px Arial, sans-serif'; g.fillText(title, W - M, 80); g.textAlign = 'left'; g.font = '24px Arial, sans-serif'; g.fillStyle = '#56637a'; g.fillText(`${rows.length} שורות · ${stamp()}`, M, 78); y = 110; row(cols.map(x => x.t), true); };
+  const begin = () => { g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.fillStyle = '#16202e'; g.direction = 'rtl'; g.textAlign = 'right'; g.font = 'bold 38px Arial, sans-serif'; g.fillText(title, W - M, 80); y = 110; row(cols.map(x => x.t), true); };
   const flush = () => { n++; g.direction = 'rtl'; g.textAlign = 'center'; g.font = '22px Arial, sans-serif'; g.fillStyle = '#56637a'; g.fillText('עמוד ' + n, W / 2, H - 30); pages.push(c.toDataURL('image/jpeg', .9)); };
   begin(); rows.forEach((r, i) => row(r.map(v => String(v ?? '')), false, i % 2)); flush();
   for (const p of pages) { const im = await doc.embedJpg(p); doc.addPage([841.89, 595.28]).drawImage(im, { x: 0, y: 0, width: 841.89, height: 595.28 }); }

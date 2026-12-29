@@ -121,7 +121,7 @@ function layers() {
   ${S.can(2) && all.some(editable) ? `<div class="ac"><button data-a="shall">הפוך את שלי לגלויים לכולם</button><button data-a="prall">הפוך את שלי לפרטיים</button><button data-a="delall" class="dng">מחק את שלי בעמוד</button></div>` : ''}${V.marked && V.file.hide?.[V.key]?.length ? `<p class="hint">${V.file.hide[V.key].length} סימונים קיימים בקובץ הוסרו מהתצוגה.</p>${S.can(3) ? '<button data-a="unhide">החזר אותם</button>' : ''}` : ''}`;
 }
 async function output(withMarks) {
-  const name = safeName(`${V.file.code} ${V.file.title}${V.marked ? ' - הערות' : ''}${withMarks ? ' - עם סימונים' : ''}`) + '.pdf', L = S.marksOf(V.file.id).filter(visible); if (!withMarks || !L.length) return new File([V.blob], name, { type: 'application/pdf' });
+  const L = S.marksOf(V.file.id).filter(visible), name = safeName(`${V.file.code} ${V.file.title}${V.marked ? ' - הערות' : ''}${withMarks && L.length ? ' - עם סימונים' : ''}`) + '.pdf'; if (!withMarks || !L.length) return new File([V.blob], name, { type: 'application/pdf' });
   const P = await pdfLib(), d = await P.PDFDocument.load(await V.blob.arrayBuffer(), { updateMetadata: false }), pages = d.getPages();
   for (let n = 1; n <= pages.length; n++) { const m = L.filter(i => i.data.page === n).map(i => i.data); if (!m.length) continue; const vp = (await V.doc.getPage(n)).getViewport({ scale: 1 }); const page = pages[n - 1]; await M.toPdf(P, d, page, (x, y) => vp.convertToPdfPoint(x, y), m); }
   return new File([await d.save({ updateFieldAppearances: false })], name, { type: 'application/pdf' });
