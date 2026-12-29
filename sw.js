@@ -1,6 +1,6 @@
-importScripts('js/version.js');
-const C='ptk-cache-'+APP_VER,A=['./', 'index.html', 'css/style.css', 'manifest.json', 'icon-192.png', 'icon-512.png', 'js/version.js', 'js/data.js', 'js/forms.js', 'js/pdf.js', 'js/actions.js', 'js/help.js', 'js/views.js', 'js/diagram.js', 'js/sync.js', 'js/update.js', 'js/main.js','js/folder.js','js/bulk.js','js/search.js','js/nav.js','js/viewer.js','js/team.js'];
-self.addEventListener('install',e=>e.waitUntil(caches.open(C).then(c=>Promise.all(A.map(u=>fetch(new Request(u,{cache:'reload'})).then(r=>r.ok&&c.put(u,r)).catch(()=>{}))))));
-self.addEventListener('message',e=>{if(e.data==='SKIP')self.skipWaiting()});
-self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x.startsWith('ptk-cache-')&&x!==C).map(x=>caches.delete(x)))).then(()=>clients.claim())));
-self.addEventListener('fetch',e=>{if(e.request.method!=='GET')return;e.respondWith(fetch(new URL(e.request.url).origin===location.origin?new Request(e.request.url,{cache:'no-cache'}):e.request).then(r=>{if(r.ok||r.type==='opaque'){const c=r.clone();caches.open(C).then(x=>x.put(e.request,c))}return r}).catch(()=>caches.match(e.request)))});
+// קליפת האפליקציה נשמרת לעבודה בלי אינטרנט. נתונים וקבצים נשמרים ב-IndexedDB ולא כאן.
+const C = 'panels-2.0.0';
+const A = ['./', 'index.html', 'manifest.json', 'css/app.css', 'icons/icon-192.png', 'icons/icon-512.png', 'lib/pdf.min.mjs', 'lib/pdf.worker.min.mjs', 'lib/supabase.js', ...['app', 'cloud', 'db', 'importer', 'search', 'util', 'version', 'viewer', 'xlsx'].map(f => `js/${f}.js`)];
+self.addEventListener('install', e => e.waitUntil(caches.open(C).then(c => c.addAll(A.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())));
+self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => /^(panels-|ptk-cache-)/.test(x) && x !== C).map(x => caches.delete(x)))).then(() => self.clients.claim())));
+self.addEventListener('fetch', e => { const u = new URL(e.request.url); if (e.request.method !== 'GET' || u.origin !== location.origin) return; e.respondWith(caches.open(C).then(async c => (await c.match(e.request, { ignoreSearch: true })) || (e.request.mode === 'navigate' && await c.match('index.html')) || fetch(e.request))); });

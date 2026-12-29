@@ -1,7 +1,0 @@
-let G=null;
-function vG(){return`<div class="drop slim"><div class="dz-ic">${IC.upload}</div><div class="dz-t">העלה סכמה חד קווית (PDF)</div><div class="acts"><label class="btn pri"><input type="file" accept=".pdf" multiple onchange="addG([...this.files])">${IC.file}בחר קבצים</label></div></div>`+S.g.map(g=>{const miss=g.marks.filter(m=>{const p=S.p.find(x=>x.id===m.pid);return!p||!has(p)}).length,un=g.b?S.p.filter(p=>inB(p,g.b)&&!S.g.some(x=>x.marks.some(m=>m.pid===p.id))).length:0;
- return`<div class="card"><div class="row"><div><h2 class="ct">${esc(g.name)}</h2><div class="sub">${esc(bn(g.b))} · ${g.marks.length} סימונים · ${miss} ללא תוכנית${g.b?` · ${un} לוחות בבניין לא מסומנים`:''}</div></div><div class="acts"><button class="pri" onclick="openG('${g.id}')">${IC.file}פתח</button>${ib('edit','עריכה',`editG('${g.id}')`)}${ib('trash','מחיקה',`delG('${g.id}')`,'danger')}</div></div></div>`}).join('')}
-async function addG(fs){for(const f of fs){const key=uid();try{await idb('put',key,f)}catch(e){}upFile(key,f);S.g.push({id:uid(),name:f.name.replace(/\.pdf$/i,''),b:'',key,marks:[]})}save();render()}
-async function editG(id){const g=S.g.find(x=>x.id===id),o=await ask('עריכת סכמה',[['name','שם'],['b','בניין',[['','לא שויך'],...bOpts()]]],g);if(!o)return;Object.assign(g,o);save();render()}
-function delG(id){if(!confirm('למחוק את הסכמה והסימונים?'))return;const g=S.g.find(x=>x.id===id);idb('del',g.key).catch(()=>{});S.g=S.g.filter(x=>x!==g);save();render()}
-function openG(id){G=S.g.find(x=>x.id===id);openDoc({key:G.key,title:G.name,G})}

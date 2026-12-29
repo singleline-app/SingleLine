@@ -1,30 +1,30 @@
-const bOf=id=>S.b.find(b=>b.id===id),bOpts=()=>S.b.map(b=>[b.id,b.name+(b.area?' (אזור)':'')]);
-const inB=(p,id)=>{const b=bOf(p.b);return p.b===id||(!!b&&b.grp===id)};
-const STOP=new Set(['לוח','לוחות','מספר','מס','של','את','עם','על','אל','ליד','הלוח','בלוח','the','no','num','panel']);
-const PRE='והבלמשכ';
-const nrm=s=>String(s??'').toLowerCase().replace(/[\u0591-\u05C7]/g,'').replace(/[׳'"״`]/g,'');
-const wordsOf=s=>nrm(s).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-function stem(w){if(!/^[\u05D0-\u05EA]+$/.test(w))return w;let s=w;
- if(s.length>3&&PRE.includes(s[0]))s=s.slice(1);if(s.length>4&&PRE.includes(s[0])&&PRE.includes(s[1]))s=s.slice(1);
- s=s.replace(/(ים|ות)$/,m=>s.length>4?'':m);if(s.length>3)s=s.replace(/[יהת]$/,'');return s}
-function lev1(a,b){if(Math.abs(a.length-b.length)>1)return false;let i=0;while(i<a.length&&a[i]===b[i])i++;if(i===a.length&&i===b.length)return true;
- const x=a.slice(i),y=b.slice(i);return x.slice(1)===y||x===y.slice(1)||x.slice(1)===y.slice(1)}
-function fScore(fw,a){const isN=/^\d/.test(a);if(fw===a)return 3;const sf=stem(fw),sa=stem(a);if(sf===sa)return 3;
- if(a.length>=2&&(fw.startsWith(a)||sf.startsWith(sa)))return 2;if(isN)return 0;
- if(sa.length>=3&&(fw.includes(sa)||sf.includes(sa)))return 1;if(sa.length>=4&&lev1(sf,sa))return 1;return 0}
-function relScore(fields,q){const toks=wordsOf(q).filter(w=>!STOP.has(w));if(!toks.length)return 0;let tot=0,hit=0;
- const F=fields.filter(f=>f[0]).map(([t,w])=>{const ws=wordsOf(t);if(ws.length>1)ws.push(ws.join(''));return[ws,w]});
- for(const a of toks){let best=0;for(const[ws,w]of F)for(const fw of ws){const s=fScore(fw,a)*w;if(s>best)best=s}if(best>0){hit++;tot+=best}}
- if(hit<Math.max(1,Math.ceil(toks.length*.6)))return 0;
- const j=toks.join('');for(const[ws,w]of F)if(ws[ws.length-1].includes(j))tot+=w*2;return tot||0.01}
-const pFields=p=>{const b=bOf(p.b),g=b&&b.grp?bOf(b.grp):null,d=dOf(p);return[[p.name,6],[p.desc,4],[b&&b.name,2],[g&&g.name,2],[p.f?'קומה '+p.f:'ללא קומה',3],[p.dwg,2],[d&&d.name,1],[st(p),1]]};
-function floorNum(f){f=String(f||'').trim();if(f==='')return 50;if(f==='קרקע')return 0;if(f==='גג')return 99;const m=f.match(/-?\d+/);return m?+m[0]:50}
-function bOrder(id){const b=bOf(id);if(!b)return 9999;const i=S.b.indexOf(b);if(b.grp){const g=S.b.findIndex(x=>x.id===b.grp);return(g<0?i:g)+1+i/1000}return i}
-const nat=(a,b)=>String(a).localeCompare(String(b),'he',{numeric:true});
-function sortP(L,mode){const A=[...L];
- if(mode==='bld')A.sort((a,b)=>bOrder(a.b)-bOrder(b.b)||floorNum(a.f)-floorNum(b.f)||nat(a.name,b.name));
- else if(mode==='name')A.sort((a,b)=>nat(a.name,b.name));return A}
-function rankP(L,qq,mode){if(!qq.trim())return sortP(L,mode);
- const R=L.map(p=>({p,s:relScore(pFields(p),qq)})).filter(x=>x.s>0);
- if(mode==='bld'||mode==='name')return sortP(R.map(x=>x.p),mode);
- return R.sort((a,b)=>b.s-a.s||bOrder(a.p.b)-bOrder(b.p.b)||floorNum(a.p.f)-floorNum(b.p.f)).map(x=>x.p)}
+// חיפוש: מספיק מספר או חלק מהשם. הקידומת (E, PB, DPB, EB...) והמפרידים לא משנים.
+const flat = t => String(t ?? '').toLowerCase().replace(/[׳'"״`]/g, '').replace(/[\s\-_/()+,:]+/g, '');
+const nums = t => String(t ?? '').match(/\d+(?:\.\d+)*/g) || [];
+export function index(p) {
+  const al = (p.sheet.match(/שם בגיליון: ([^)]+)/) || [])[1] || '', al2 = (p.sheet.match(/לוח\s+([A-Z][\w.\-]+)/) || [])[1] || '';
+  const rng = expand(p.name);
+  return { p, name: flat(p.name), nn: [...nums(p.name), ...rng], alias: flat(al + ' ' + al2), an: nums(al + ' ' + al2),
+    main: flat([p.desc, p.bld, p.type].join('|')), where: flat([p.loc, p.feeds].join('|')), rest: flat([p.from, p.sheet, p.plan, p.note, p.state, p.kind].join('|')) };
+}
+// "DPB-63.1 עד DPB-68.1" כולל גם את 64.1 עד 67.1, ו"1 עד 7" כולל את 3
+function expand(name) {
+  const m = /(\d+)(\.\d+)?\s*עד\s*(?:[A-Z\-]*)(\d+)(\.\d+)?/.exec(name); if (!m || +m[3] - +m[1] > 60) return [];
+  const o = []; for (let i = +m[1]; i <= +m[3]; i++) o.push(i + (m[2] || '')); return o;
+}
+function score(x, tok) {
+  const t = flat(tok), num = /^\d+(\.\d+)*$/.test(t); if (!t) return 0;
+  if (num && x.nn.includes(t)) return 100; if (num && x.an.includes(t)) return 80;
+  if (num && x.nn.some(n => n.startsWith(t))) return 70;
+  if (x.name.includes(t)) return x.name === t ? 100 : 65; if (x.alias.includes(t)) return 55;
+  if (x.main.includes(t)) return 40; if (x.where.includes(t)) return 30; return x.rest.includes(t) ? 8 : 0;
+}
+export function find(idx, q) {
+  const toks = q.trim().split(/\s+/).filter(t => flat(t) && !['לוח', 'לוחות', 'מספר', 'מס'].includes(flat(t))); if (!toks.length) return { hits: idx.map(x => x.p), more: [] };
+  const hits = [], more = [];
+  for (const x of idx) { let s = 0, lo = 1e9, ok = true; for (const t of toks) { const v = score(x, t); if (!v) { ok = false; break; } s += v; lo = Math.min(lo, v); } if (ok) (lo > 8 ? hits : more).push([s, x.p]); }
+  const srt = a => a.sort((a, b) => b[0] - a[0] || a[1].name.localeCompare(b[1].name, 'he', { numeric: true })).map(x => x[1]);
+  return { hits: srt(hits), more: srt(more) };
+}
+export const textMatch = (hay, q) => { const h = flat(hay); return q.trim().split(/\s+/).every(t => h.includes(flat(t))); };
+export const mainNumber = name => (nums(name).sort((a, b) => b.length - a.length)[0]) || '';
