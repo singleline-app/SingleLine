@@ -5,6 +5,7 @@ import * as S from './store.js';
 import * as M from './marks.js';
 import * as PG from './pages.js';
 import { recognize, snap } from './shapes.js';
+import { analyze, decode } from './boards.js';
 import * as nav from './nav.js';
 import { pdfLib, send } from './exporter.js';
 pdfjs.GlobalWorkerOptions.workerSrc = new URL('../lib/pdf.worker.min.mjs', import.meta.url).href;
@@ -23,32 +24,57 @@ const pageMarks = () => V.file ? S.marksOf(V.file.id, V.pg) : [];
 const visible = i => showAll && !hideWho.has(mine(i) ? 'me' : i.owner) && !hideOne.has(i.id) && !hideGrp.has(gk(i.data));
 
 // ---------- לוחות לחיצים על השרטוט ----------
-let boardsOf = () => ({ list: [], own: [] }), openBoard = () => {}; const seen = new Map(), blo = { on: true, c: '#1f6fd0', ...LG('bl', {}) };
+let boardsOf = () => ({ list: [], own: [], all: [], sources: () => [] }), openBoard = () => {}; const seen = new Map(), blo = { on: true, c: '#1f6fd0', ...LG('bl', {}) };
 export const setBoards = (f, g) => { boardsOf = f; openBoard = g; };
 export const current = () => V.file?.id;
-export const showFind = q => { $('#viewer .vfind input').value = q; search(q, true); };
-const leave = () => { if (V.file && V.vp && V.k) seen.set(V.file.id, { pg: V.pg, k: V.k, x: V.x, y: V.y, m: V.marked }); };
+export const view = () => V.file && V.vp && V.k ? { pg: V.pg, k: V.k, x: V.x, y: V.y, m: V.marked } : null;
+const leave = () => { const v = view(); if (v) seen.set(V.file.id, v); };
 const rx = t => t.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[\s\-_]+/g, '[\\s\\-_]*');
 // שם מלא של לוח בכל מקום בטקסט. מספר לבד: רק עם נקודה (61.4) ורק כשהוא כל הטקסט, או אחרי המילה "לוח". כך מספר מעגל או חתך כבל לא נחשבים ללוח
 function finder(b, own) {
   const R = b.codes.filter(c => c.length > 2 && !own.includes(c)).map(c => /^[a-z][\w.\-\s]*\d[\w.\-]*$/i.test(c) ? new RegExp('(?<![a-z0-9.]|[a-z0-9]-)' + rx(c) + '(?![a-z0-9]|[.\\-][a-z0-9])') : /[א-ת]{2}/.test(c) && c.length > 4 ? new RegExp('(?<![א-ת])[למ]?-?' + rx(c) + '(?![א-ת\\d])') : null).filter(Boolean), n = b.num;
   if (n && !own.includes(n)) { R.push(new RegExp('לוח\\s*(?:מס[\'׳.]?\\s*)?' + rx(n) + '(?![\\d]|\\.\\d)')); if (n.includes('.') && !['1.5', '2.5'].includes(n)) R.push(new RegExp('^\\s*(?:[למ]\\s*-?\\s*)?' + rx(n) + '\\s*$')); } return R;
 }
+const cross = (a, b) => Math.min(a[2], b[2]) > Math.max(a[0], b[0]) && Math.min(a[3], b[3]) > Math.max(a[1], b[1]);
 function links() {
-  const e = $('#viewer .bl'); if (!e) return; e.innerHTML = ''; V.bl = []; const { list, own } = V.boards = boardsOf(V.file), b = $('#viewer [data-a="boards"]'); if (b) b.hidden = !list.length; if (!V.items || !list.length) return;
-  const F = list.map(x => [x.key, finder(x, own)]), at = new Map(); for (const i of V.items) { const t = i.s.toLowerCase(), K = F.filter(([, R]) => R.some(r => r.test(t))).map(x => x[0]); if (!K.length) continue; const g = i.r.map(v => Math.round(v / 4)).join(), o = at.get(g); if (o) o.K = [...new Set([...o.K, ...K])]; else at.set(g, { r: i.r, K }); }
-  V.bl = [...at.values()]; e.style.setProperty('--bl', blo.c); e.hidden = !blo.on; for (const { r } of V.bl) { const x = document.createElement('i'); x.style.cssText = `left:${r[0] - 2}px;top:${r[1] - 2}px;width:${r[2] - r[0] + 4}px;height:${r[3] - r[1] + 4}px`; e.append(x); }
+  const e = $('#viewer .bl'); if (!e) return; e.innerHTML = ''; V.bl = []; V.heads = []; const { list, own, all, sources } = V.boards = boardsOf(V.file), b = $('#viewer [data-a="boards"]'), ed = S.can(3); if (b) b.hidden = !list.length && !ed; if (!V.items) return;
+  const at = [], tags = []; if (list.length || own.length) {
+    const A = V.file.kind === 'scheme' ? { heads: [], links: [] } : analyze(V.items, { ...V.file, edge: V.vp.width > 1500 ? V.vp.width * .095 : 0 }, all, sources); V.heads = A.heads; for (const l of A.links) at.push({ r: l.r, K: l.K, s: l.s });
+    const F = list.map(x => [x.key, finder(x, own)]); for (const i of V.items) { const t = (i.d ??= decode(i.s).t.toLowerCase()), K = F.filter(([, R]) => R.some(r => r.test(t))).map(x => x[0]); if (!K.length || at.some(o => cross(o.r, i.r)) || A.heads.some(h => cross(h.r, i.r))) continue; at.push({ r: i.r, K }); }
+    // תגית ליד הכותרת של כל לוח: מי מזין אותו, ואת מי הוא מזין
+    const G = new Map(); for (const h of A.heads) { const k = h.r.join(), g = G.get(k) || { r: h.r, P: [] }; if (!g.P.includes(h.k)) g.P.push(h.k); G.set(k, g); } for (const g of G.values()) { const P = all.filter(p => g.P.includes(p.key)), up = [...new Set(P.flatMap(sources))], dn = all.filter(p => sources(p).some(x => P.includes(x))); if (up.length || dn.length) tags.push({ r: g.r, up, dn }); }
+    // לוח שהכותרת שלו לא נמצאה: התגית בראש הגיליון, עם שם הלוח
+    if (V.file.kind !== 'scheme' && V.pg === 1) { for (const p of all) if (p.files.includes(V.file.id) && !A.heads.some(h => h.k === p.key)) { const up = sources(p), dn = all.filter(x => sources(x).includes(p)); if (up.length || dn.length) tags.push({ r: [V.vp.width / 2, V.vp.height * .07, V.vp.width / 2, V.vp.height * .07 + 26], up, dn, nm: p.name.replace(/ \(ללא מספר\)/, '') + ' ' }); } }
+  }
+  // תיקונים ידניים: קישור שנוסף, הוחלף או הוסר בעמוד הזה
+  const fix = V.file.links?.[V.pg] || []; V.bl = at.filter(l => !fix.some(f => cross(f.r, l.r))).concat(fix.filter(f => f.K.length && f.K.some(k => S.D.panelBy.has(k))).map(f => ({ r: f.r, K: f.K, fix: 1 })));
+  e.style.setProperty('--bl', blo.c); e.hidden = !blo.on && !V.fix; for (const { r } of V.bl) { const x = document.createElement('i'); x.style.cssText = `left:${r[0] - 2}px;top:${r[1] - 2}px;width:${r[2] - r[0] + 4}px;height:${r[3] - r[1] + 4}px`; e.append(x); }
+  if (!blo.on || V.fix) return; const put = [], nm = (L, w) => L.length === 1 ? L[0].name.replace(/ \(.*/, '') : `${L.length} לוחות`;
+  for (const t of tags.sort((a, b) => a.r[1] - b.r[1])) { const z = Math.min(20, Math.max(11, (t.r[3] - t.r[1]) * .62)); let y = t.r[3] + 11; for (const [L, c, w] of [[t.up, '▲', 'מוזן מ: '], [t.dn, '▼', 'מזין: ']]) { if (!L.length) continue; const x = document.createElement('b'); x.dir = 'rtl'; x.textContent = c + ' ' + (t.nm || '') + w + nm(L); x.style.fontSize = z + 'px'; e.append(x); const wd = x.offsetWidth, h = x.offsetHeight, l = Math.min(Math.max(0, (t.r[0] + t.r[2]) / 2 - wd / 2), V.vp.width - wd); while (put.some(q => cross(q, [l, y, l + wd, y + h]))) y += h + 1; const r = [l, y, l + wd, y + h]; x.style.left = l + 'px'; x.style.top = y + 'px'; put.push(r); V.bl.push({ r, K: L.map(p => p.key), tag: 1 }); y += h + 2; } }
 }
 const boardAt = (p, t) => { let o = null, d = t / V.k; for (const l of V.bl || []) { const q = Math.hypot(Math.max(l.r[0] - p[0], 0, p[0] - l.r[2]), Math.max(l.r[1] - p[1], 0, p[1] - l.r[3])); if (q <= d) { d = q; o = l; } } return o; };
-const DIR = { up: 'מזין את הלוח הזה', down: 'מוזן מהלוח הזה', in: 'מופיע בסכמה' };
-async function boardMenu(K) {
-  const L = V.boards.list.filter(b => !K || K.includes(b.key)), mk = V.marked; if (K && L.length === 1) return openBoard(L[0].key, mk);
-  const a = await menu(K ? 'איזה לוח לפתוח?' : 'לוחות מזינים ומוזנים', [...L.map((b, i) => [i + '', { up: 'up', down: 'down', in: 'panel' }[b.dir], esc(b.name), esc([DIR[b.dir], b.desc, b.bld].filter(Boolean).join(' · '))]), !K && ['o', 'gear', 'סימון הלוחות על השרטוט', blo.on ? 'מוצג' : 'מוסתר']]); if (!a) return; if (a !== 'o') return openBoard(L[+a].key, mk);
-  const o = await form('סימון הלוחות על השרטוט', [['on', 'סימון הלוחות שאפשר ללחוץ עליהם', { opts: [['1', 'מוצג'], ['', 'מוסתר']], hint: 'גם כשהסימון מוסתר, הלחיצה עובדת.' }], ['c', 'צבע הסימון', { type: 'color' }]], { on: blo.on ? '1' : '', c: blo.c }); if (o) { blo.on = !!o.on; blo.c = o.c; LP('bl', blo); links(); }
+// קופצים לכותרת של הלוח בגיליון הפתוח ומסמנים אותה. מחזיר false אם היא לא נמצאה
+export function goBoard(k, s = '', step = true) {
+  const H = (V.heads || []).filter(h => h.k === k), h = H.find(x => s && x.s === s) || H.find(x => s === 'v' ? x.s : x.s !== 'v') || H[0]; if (!h) return false; const r = rect(), was = { x: V.x, y: V.y, k: V.k, f: V.file.id };
+  if (step) nav.watch('jump', true, () => { if (V.file?.id === was.f && V.vp) { flash(); V.x = was.x; V.y = was.y; V.k = was.k; put(); } });
+  const b = viewBox(h.r); V.k = Math.min(1.2, Math.max(V.min, r.width / Math.max(700, (b[2] - b[0]) * 5))); V.x = r.width / 2 - (b[0] + b[2]) / 2 * V.k; V.y = r.height * .3 - (b[1] + b[3]) / 2 * V.k; put(); flash(h.r); return true;
 }
-export async function open(file, { marked = false, find = '', page = 1, mark = '', note = '', back = false } = {}) {
-  leave(); const was = back && seen.get(file.id); if (was) { page = was.pg; marked = was.m; }
-  if (V.poly) finish(); V.baseTask?.cancel(); const my = ++V.tok, box = $('#viewer'), same = V.file?.id === file.id && !box.hidden; V.file = file; V.marked = marked && !!file.marked || !file.clean; V.find = find; V.pg = page; V.sel.clear(); if (!same) V.tool = ''; V.pick = null; V.bl = V.items = V.vp = V.page = V.blob = null; V.k = 0; V.pv = false; if (!same) { V.fs = false; box.classList.remove('fs', 'ft'); } free();
+function flash(r) { const m = $('#viewer .marks'); m.querySelectorAll('.nt').forEach(x => x.remove()); if (!r) return; const e = document.createElement('i'); e.className = 'on nt'; e.style.cssText = `left:${r[0] - 6}px;top:${r[1] - 6}px;width:${r[2] - r[0] + 12}px;height:${r[3] - r[1] + 12}px`; m.append(e); }
+export const showFind = q => { $('#viewer .vfind input').value = q; search(q, true); };
+async function boardMenu(K, s) {
+  const L = K ? K.map(k => S.D.panelBy.get(k)).filter(Boolean) : V.boards.list, mk = V.marked, my = V.tok; if (K && L.length === 1) return openBoard(L[0].key, mk, s); const DIR = { up: 'מזין את הלוח הזה', down: 'מוזן מהלוח הזה', in: 'מופיע בסכמה' };
+  const a = await menu(K ? 'איזה לוח לפתוח?' : 'לוחות מזינים ומוזנים', [...L.map((b, i) => [i + '', { up: 'up', down: 'down' }[b.dir] || 'panel', esc(b.name), esc([DIR[b.dir], b.desc, b.bld].filter(Boolean).join(' · '))]), !K && ['o', 'gear', 'סימון הלוחות על השרטוט', blo.on ? 'מוצג' : 'מוסתר'], !K && S.can(3) && ['f', 'edit', 'תיקון קישורים', 'הוספה, החלפה או הסרה של קישור על השרטוט']]); if (!a || my !== V.tok) return; if (a === 'f') { setTool(''); V.fix = true; tools(); links(); return; } if (a !== 'o') return openBoard(L[+a].key, mk, s);
+  const o = await form('סימון הלוחות על השרטוט', [['on', 'סימון הלוחות שאפשר ללחוץ עליהם', { opts: [['1', 'מוצג'], ['', 'מוסתר']], hint: 'גם כשהסימון מוסתר, הלחיצה על שם הלוח עובדת.' }], ['c', 'צבע הסימון', { type: 'color' }]], { on: blo.on ? '1' : '', c: blo.c }); if (o) { blo.on = !!o.on; blo.c = o.c; LP('bl', blo); links(); }
+}
+// מצב תיקון: לחיצה על קישור מחליפה או מסירה אותו, ולחיצה על טקסט אחר מוסיפה קישור. נשמר על הגיליון ומשותף לכולם
+async function fixAt(p) {
+  const l = boardAt(p, 6), t = l || V.items?.map(i => ({ r: i.r, d: Math.hypot(Math.max(i.r[0] - p[0], 0, p[0] - i.r[2]), Math.max(i.r[1] - p[1], 0, p[1] - i.r[3])) })).filter(i => i.d < 14 / V.k).sort((a, b) => a.d - b.d)[0], r = (t?.r || [p[0] - 30, p[1] - 10, p[0] + 30, p[1] + 10]).map(v => Math.round(v)), id = V.file.id, pg = V.pg;
+  const nm = x => x.name + ' · ' + x.bld, all = V.boards.all, o = await form(l ? 'החלפת קישור' : 'קישור חדש ללוח', [['b', 'הלוח שייפתח בלחיצה', { list: all.map(nm), hint: l ? 'כדי להסיר את הקישור, השאר ריק.' : 'מתחילים להקליד שם או מספר, ובוחרים מהרשימה.' }]], { b: l ? nm(S.D.panelBy.get(l.K[0]) || { name: '', bld: '' }) : '' }, { check: v => { if (v.b ? !all.some(x => nm(x) === v.b) : !l) throw new Error('בחר לוח מהרשימה.'); } }); if (!o) return;
+  const f = S.D.fileBy.get(id), k = all.find(x => nm(x) === o.b)?.key, L = (f.links?.[pg] || []).filter(x => !cross(x.r, r)); L.push({ r, K: k ? [k] : [] }); await S.save([S.patch('file', f, { links: { ...(f.links || {}), [pg]: L } })], 'תיקון קישור'); toast(k ? 'הקישור נשמר' : 'הקישור הוסר');
+}
+export async function open(file, { marked = false, find = '', page = 1, mark = '', note = '', back = false, board = '', field = '' } = {}) {
+  leave(); const was = back && (back.k ? back : seen.get(file.id)); if (was) { page = was.pg; marked = was.m; }
+  if (V.poly) finish(); V.baseTask?.cancel(); const my = ++V.tok, box = $('#viewer'), same = V.file?.id === file.id && !box.hidden; V.file = file; V.marked = marked && !!file.marked || !file.clean; V.find = find; V.pg = page; V.sel.clear(); if (!same) V.tool = ''; V.pick = null; V.fix = false; V.bl = V.items = V.vp = V.page = V.blob = null; V.k = 0; V.pv = false; if (!same) { V.fs = false; box.classList.remove('fs', 'ft'); } free();
   box.hidden = false; document.body.classList.add('lock'); const both = file.clean && file.marked;
   box.innerHTML = `<div class="vbar"><button class="ib" data-a="close" aria-label="חזרה">${ic('back')}</button><div class="vt"><b>${esc(file.title)}</b><span dir="ltr">${esc(file.code)}</span></div>
    ${both ? `<div class="seg"><button data-a="clean" class="${V.marked ? '' : 'on'}">נקי</button><button data-a="marked" class="${V.marked ? 'on' : ''}">עם הערות</button></div>` : ''}
@@ -63,7 +89,7 @@ export async function open(file, { marked = false, find = '', page = 1, mark = '
     await early(my); if (my !== V.tok) return; if (V.pv) go(); let blob = await job; if (my !== V.tok) return;
     if (hid?.length) blob = await strip(blob, hid); if (my !== V.tok) return; V.blob = blob;
     const doc = await pdfjs.getDocument({ data: await blob.arrayBuffer(), isEvalSupported: false }).promise; if (my !== V.tok) { doc.destroy(); return; }
-    V.doc?.destroy(); V.doc = doc; await show(my, go); if (my !== V.tok) return; await texts(my); if (my !== V.tok) return; const found = note && locate(note); if (find) search(find, !mark && !found && !was, found); if (note && !found) toast(V.hits?.length ? 'המקום המדויק של ההערה לא אותר. מוצג הלוח.' : 'המקום המדויק של ההערה לא אותר בגיליון.', 5000);
+    V.doc?.destroy(); V.doc = doc; await show(my, go); if (my !== V.tok) return; await texts(my); if (my !== V.tok) return; const found = note && locate(note) || board && !was && goBoard(board, field, false); if (find && !(board && found)) search(find, !mark && !found && !was, found); if (note && !found) toast(V.hits?.length ? 'המקום המדויק של ההערה לא אותר. מוצג הלוח.' : 'המקום המדויק של ההערה לא אותר בגיליון.', 5000);
   } catch (e) { if (my === V.tok) msg(e.message || 'פתיחת הקובץ נכשלה'); }
 }
 // המקום של הערה ליועץ בשרטוט "עם הערות", לפי המספר שלה בהערות שבקובץ
@@ -87,7 +113,7 @@ async function goPage(p) { if (!V.doc || p < 1 || p > V.doc.numPages) return; if
 // הסרת הערות PDF קיימות, על עותק בזיכרון בלבד. הקובץ המקורי לא משתנה
 async function strip(blob, ids) { const { PDFDocument } = await pdfLib(), d = await PDFDocument.load(await blob.arrayBuffer(), { updateMetadata: false }), set = new Set(ids); for (const p of d.getPages()) { const a = p.node.Annots(); if (a) for (let i = a.size() - 1; i >= 0; i--) if (set.has(a.get(i)?.objectNumber + 'R')) a.remove(i); } return new Blob([await d.save({ updateFieldAppearances: false })], { type: 'application/pdf' }); }
 export function close() {
-  leave(); if (V.poly) finish(); nav.watch('mark', false);
+  leave(); if (V.poly) finish(); nav.watch('jump', false); nav.watch('mark', false);
   V.tok++; clearTimeout(V.t); V.hiTask?.cancel(); V.baseTask?.cancel(); V.fs = false; free(); V.doc?.destroy(); V.doc = V.page = V.items = V.file = V.vp = null; V.sel.clear(); const b = $('#viewer'); b.hidden = true; b.innerHTML = ''; b.classList.remove('fs', 'ft'); V.blob = null; document.body.classList.remove('lock');
 }
 export const isOpen = () => !$('#viewer').hidden;
@@ -158,11 +184,11 @@ function draw() {
 }
 function grips() { const g = $('#viewer .mk .hd'); if (!g) return; V.hk = V.k; let h = ''; for (const id of V.sel) { const i = S.items.get(id); if (!i) continue; const m = V.drag?.map?.get(id) || i.data, [a, b, c, d] = M.bbox(m), p = 5 / V.k, o = M.mid(m), one = V.sel.size === 1 && editable(i), R = matchMedia('(pointer:coarse)').matches ? 13 : 8; h += `<rect class="box" x="${a - p}" y="${b - p}" width="${c - a + 2 * p}" height="${d - b + 2 * p}" ${m.r ? `transform="rotate(${m.r} ${o[0]} ${o[1]})"` : ''}/>`; if (one) { const [s, e] = M.spin(m, V.k); h += `<path class="box" d="M${s}L${e}"/><circle class="rh" data-h="r" cx="${e[0]}" cy="${e[1]}" r="${R / V.k}"/>`; } if (one) h += M.handles(m).map((q, n) => `<circle data-h="${n}" cx="${q[0]}" cy="${q[1]}" r="${R / V.k}"/>`).join(''); } g.innerHTML = h; }
 // "אחורה" בזמן סימון: קודם יוצאים מהכלי, מהבחירה או מהרשימה, ורק אחר כך מהשרטוט
-const layered = () => nav.watch('mark', !!(V.fs || V.tool || V.pick || V.sel.size || !$('#viewer .vlay')?.hidden), () => { const e = $('#viewer .vlay'); if (V.fs && !V.tool && !V.pick && !V.sel.size && e?.hidden) return full(false); if (e) e.hidden = true; V.sel.clear(); setTool(''); });
+const layered = () => nav.watch('mark', !!(V.fs || V.tool || V.pick || V.fix || V.sel.size || !$('#viewer .vlay')?.hidden), () => { const e = $('#viewer .vlay'); if (V.fs && !V.tool && !V.pick && !V.fix && !V.sel.size && e?.hidden) return full(false); if (e) e.hidden = true; V.sel.clear(); setTool(''); });
 function tools() { layered(); document.querySelectorAll('#viewer [data-t]').forEach(b => { const on = b.dataset.t === V.tool; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); const s = $('#viewer .stage'); s.style.cursor = V.pick ? 'pointer' : V.tool ? V.tool === 'erase' ? 'cell' : 'crosshair' : 'grab'; $('#viewer').classList.toggle('drawing', !!V.tool); props(); }
-function setTool(t) { if (V.poly) finish(); V.tool = t; V.pick = null; if (t) V.sel.clear(); $('#viewer .marks').querySelectorAll('.an').forEach(e => e.remove()); tools(); draw(); }
+function setTool(t) { if (V.poly) finish(); V.tool = t; V.pick = null; if (V.fix) { V.fix = false; links(); } if (t) V.sel.clear(); $('#viewer .marks').querySelectorAll('.an').forEach(e => e.remove()); tools(); draw(); }
 function props() {
-  const e = $('#viewer .vprop'); if (!e) return; const L = [...V.sel].map(i => S.items.get(i)).filter(Boolean), one = L[0]; if (V.pick) return;
+  const e = $('#viewer .vprop'); if (!e) return; const L = [...V.sel].map(i => S.items.get(i)).filter(Boolean), one = L[0]; if (V.pick) return; if (V.fix) { e.hidden = false; e.innerHTML = '<b>לחץ על קישור כדי להחליף או להסיר, או על שם של לוח כדי לקשר אותו</b><button data-a="fixno" class="pri">סיום</button>'; return; }
   if (!L.length && (!V.tool || V.tool === 'erase')) { e.hidden = true; return; } e.hidden = false;
   const m = one ? one.data : { t: V.tool, ...style, ...endsOf(V.tool) }, txt = m.t === 'text', ed = !one || L.every(editable), z = one ? (txt ? m.fs : m.w) * V.k : txt ? style.fs : style.w * (m.t === 'hl' ? 5 : 1), who = one ? `<small>${esc(S.nameOf(one.owner))} · ${when(one.at)}</small>` : '';
   e.innerHTML = `${V.tool === 'poly' && !one ? V.poly?.length ? `<button data-a="pend" class="pri" ${V.poly.length > 1 ? '' : 'disabled'}>סיים קו</button>${V.poly.length > 2 ? '<button data-a="pcl">סגור צורה</button>' : ''}<button data-a="pback">מחק נקודה</button>` : '<small>לחץ על כל נקודה בקו. לסיום: לחיצה נוספת על הנקודה האחרונה.</small>' : ''}${ed ? `<div class="cols">${M.COLORS.map(c => `<button data-c="${c}" style="--c:${c}" class="${m.c === c ? 'on' : ''}" aria-label="צבע"></button>`).join('')}<label class="cust" title="צבע אחר" style="--c:${m.c}"><input type="color" value="${m.c}" data-in="c"></label></div>
@@ -244,7 +270,7 @@ function act(a, el) {
     case 'fb': return fmt('b', 0, 1); case 'fi': return fmt('i', 1, 0); case 'fu': return fmt('u', 1, 0); case 'rl': case 'rr': return upd(L, d => M.turn(d, a === 'rr' ? 15 : -15), 'סיבוב');
     case 'pend': return finish(); case 'pcl': return finish(true); case 'pback': return dropPt(); case 'gnew': return askGroup().then(g => { if (g) { setCur(g); draw(); toast('סימונים חדשים ייכנסו לקבוצה ' + g); } });
     case 'opts': return form('הגדרות סימון', [['lp', 'זכוכית מגדלת בזמן סימון במגע', { opts: [['1', 'מופעלת'], ['', 'כבויה']] }], ['sh', 'יישור צורות בעט ובמרקר', { opts: [['1', 'מופעל'], ['', 'כבוי']], hint: 'מחזיקים רגע בסוף הציור, והקו הופך לקו ישר, למסלול או לצורה.' }]], { lp: opt.lp ? '1' : '', sh: opt.sh ? '1' : '' }).then(o => { if (o) { opt.lp = !!o.lp; opt.sh = !!o.sh; LP('op', opt); } });
-    case 'boards': return boardMenu(); case 'close': return nav.up(); case 'clean': case 'marked': if ((a === 'marked') !== V.marked) open(V.file, { marked: a === 'marked', find: $('.vfind input', $('#viewer')).value, page: V.pg }); return; case 'share': return share();
+    case 'boards': return boardMenu(); case 'fixno': return setTool(''); case 'close': return nav.up(); case 'clean': case 'marked': if ((a === 'marked') !== V.marked) open(V.file, { marked: a === 'marked', find: $('.vfind input', $('#viewer')).value, page: V.pg }); return; case 'share': return share();
     case 'layers': { const e = $('#viewer .vlay'); e.hidden = !e.hidden; if (!e.hidden) layers(); return layered(); }
     case 'undo': return V.poly ? dropPt() : S.canUndo() ? S.doUndo() : toast('אין מה לבטל'); case 'redo': return S.canRedo() ? S.doRedo() : toast('אין מה להחזיר');
     case 'fill': if (L.length) { const v = !S.items.get(L[0]).data.fl; upd(L, d => ({ ...d, fl: v })); style.fl = v; } else style.fl = !style.fl; LP('st', style); return props();
@@ -300,7 +326,8 @@ function wire(box) {
     if (moved > 8) return;
     if (c?.k === 'move') { if (c.add) { c.was ? V.sel.delete(c.id) : V.sel.add(c.id); } else V.sel = new Set([c.id]); return draw(); }
     if (V.sel.size) { V.sel.clear(); return draw(); }
-    const bd = boardAt(p, e.pointerType === 'touch' ? 9 : 3), l = V.links?.find(q => p[0] >= q.r[0] && p[0] <= q.r[2] && p[1] >= q.r[1] && p[1] <= q.r[3]); if (bd && !(l && V.file.kind === 'scheme')) { const my = V.tok; setTimeout(() => my === V.tok && boardMenu(bd.K), e.pointerType === 'mouse' ? 0 : 120); return; } if (l) { const d = l.d, t = d[1]?.name, B = t === 'FitR' ? V.vp.convertToViewportRectangle(d.slice(2, 6)) : t === 'XYZ' ? (([x, y]) => [x, y, x + 500, y + 300])(V.vp.convertToViewportPoint(d[2] || 0, d[3] || 0)) : null; if (B) zoomTo([Math.min(B[0], B[2]), Math.min(B[1], B[3]), Math.max(B[0], B[2]), Math.max(B[1], B[3])], .9); }
+    if (V.fix) { setTimeout(() => fixAt(p), e.pointerType === 'mouse' ? 0 : 120); return; }
+    const bd = boardAt(p, e.pointerType === 'touch' ? 9 : 3), l = V.links?.find(q => p[0] >= q.r[0] && p[0] <= q.r[2] && p[1] >= q.r[1] && p[1] <= q.r[3]); if (bd && !(l && V.file.kind === 'scheme')) { const my = V.tok; setTimeout(() => my === V.tok && boardMenu(bd.K, bd.s), e.pointerType === 'mouse' ? 0 : 120); return; } if (l) { const d = l.d, t = d[1]?.name, B = t === 'FitR' ? V.vp.convertToViewportRectangle(d.slice(2, 6)) : t === 'XYZ' ? (([x, y]) => [x, y, x + 500, y + 300])(V.vp.convertToViewportPoint(d[2] || 0, d[3] || 0)) : null; if (B) zoomTo([Math.min(B[0], B[2]), Math.min(B[1], B[3]), Math.max(B[0], B[2]), Math.max(B[1], B[3])], .9); }
   };
   s.ondblclick = e => { if (Date.now() - (V.dbl || 0) < 500) return; const id = e.target.closest?.('[data-m]')?.dataset.m, i = id && S.items.get(id); if (i?.data.t === 'text' && editable(i)) { V.sel = new Set([id]); return act('etext'); } if (V.tool || V.pick) return; const r = rect(); zoom(2.2, e.clientX - r.left, e.clientY - r.top); };
   s.addEventListener('wheel', e => { e.preventDefault(); if (!V.k) return; const r = rect(); zoom(Math.exp(-e.deltaY * (e.ctrlKey ? .01 : .0016)), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
@@ -331,7 +358,7 @@ addEventListener('keydown', e => {
   if (!isOpen() || document.querySelector('dialog[open]')) return; const inF = /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && e.target.type !== 'range', c = e.ctrlKey || e.metaKey, k = e.code;
   if (c && k === 'KeyF') { e.preventDefault(); return $('#viewer .vfind input').focus(); } if (inF) { if (e.key === 'Escape') e.target.blur(); return; }
   const go = f => { e.preventDefault(); f(); };
-  if (e.key === 'Escape') { if (V.pick) act('pickno'); else if (V.tool) setTool(''); else if (V.sel.size) { V.sel.clear(); draw(); } else if (V.fs) full(false); else nav.up(); } else if (k === 'Space') go(() => { V.space = true; });
+  if (e.key === 'Escape') { if (V.pick) act('pickno'); else if (V.tool || V.fix) setTool(''); else if (V.sel.size) { V.sel.clear(); draw(); } else if (V.fs) full(false); else nav.up(); } else if (k === 'Space') go(() => { V.space = true; });
   else if (!S.can(2) || !V.vp) return; else if (c && k === 'KeyC') V.sel.size && go(copySel); else if (c && k === 'KeyX') V.sel.size && go(() => { copySel(); erase(ids()); }); else if (c && k === 'KeyV') clip.length && go(() => paste()); else if (c && k === 'KeyD') V.sel.size && go(() => act('dup')); else if (c && k === 'KeyA') go(() => { V.sel = new Set(pageMarks().filter(i => visible(i) && editable(i)).map(i => i.id)); draw(); });
   else if (e.key === 'Delete' || e.key === 'Backspace') go(() => erase(ids())); else if (e.key.startsWith('Arrow') && V.sel.size) go(() => { const s = (e.shiftKey ? 10 : 2) / V.k, d = { ArrowLeft: [-s, 0], ArrowRight: [s, 0], ArrowUp: [0, -s], ArrowDown: [0, s] }[e.key]; const L = ids(), o = toPage([0, 0]), t = toPage(d); L.length && upd(L, m => M.move(m, t[0] - o[0], t[1] - o[1]), 'הזזה'); });
 });
