@@ -87,6 +87,21 @@ function lk(t, me) {
 // האם הטקסט "מוזן מ" מזכיר את הלוח הזה כשם שלם, גם בצורה "מ-AL-MEP-301"
 const mentions = (from, p) => { from = from.replace(/\([^)]*\)/g, ''); const n = base(p); if (n.length < 5) return -1; if (!/^[A-Z][\w.\-]*\d[\w.\-]*$/i.test(n)) return from.startsWith(n) ? 0 : -1; const m = new RegExp('(?<![A-Za-z0-9.]|[A-Za-z0-9]-)' + n.replace(/[.]/g, '\\.') + '(?![A-Za-z0-9]|[.\\-][A-Za-z0-9])').exec(from); return m ? m.index : -1; };
 const link = (from, me) => D.panels.filter(p => p !== me).map(p => [mentions(from, p), p]).filter(x => x[0] >= 0).sort((a, b) => a[0] - b[0] || base(b[1]).length - base(a[1]).length)[0]?.[1];
+// כל הלוחות שמזינים את הלוח, לפי "מוזן מ". שם שקיים בכמה בניינים: הבניין של הלוח קודם
+let srcFor = null, srcMap = new Map();
+const sourcesOf = p => { if (srcFor !== D.panels) { srcFor = D.panels; srcMap = new Map(); } let r = srcMap.get(p); if (!r) { const by = new Map(); for (const x of D.panels) if (x !== p && p.from.includes(base(x)) && mentions(p.from, x) >= 0) { const b = base(x); by.has(b) ? by.get(b).push(x) : by.set(b, [x]); } srcMap.set(p, r = [...by.values()].flatMap(L => { const s = L.filter(x => x.bld === p.bld); return s.length ? s : L; })); } return r; };
+// הלוחות שאפשר ללחוץ עליהם בגיליון: מי שמזין אותו (up), מי שמוזן ממנו (down), ובסכמה ראשית כל הלוחות שבה (in)
+function boardsOf(f) {
+  const own = D.panels.filter(p => p.files.includes(f.id)), out = new Map(), add = (p, dir) => out.has(p.key) || out.set(p.key, { key: p.key, dir, name: p.name, desc: p.desc, bld: p.bld, codes: uniq([base(p).trim(), (p.sheet.match(/שם בגיליון: ([^)]+)/) || [])[1]?.trim()].filter(Boolean)), num: inSheet(p.name) });
+  for (const p of own) for (const x of sourcesOf(p)) add(x, 'up'); if (own.length) for (const x of D.panels) if (sourcesOf(x).some(s => own.includes(s))) add(x, 'down'); for (const p of D.panels) if (p.scheme === f.id && !own.includes(p)) add(p, 'in');
+  return { list: [...out.values()], own: own.flatMap(p => [base(p).trim(), inSheet(p.name)]).filter(Boolean) };
+}
+async function openBoard(k, mk) {
+  const p = D.panelBy.get(k); if (!p) return; const L = p.files.map(i => D.fileBy.get(i)).filter(f => f && (f.clean || f.marked && S.me.notes)), alias = (p.sheet.match(/שם בגיליון: ([^)]+)/) || [])[1];
+  if (!L.length) return snack(`ללוח ${p.name} אין גיליון`, 'פתח את פרטי הלוח', () => openPanel(k)); let f = L[0]; if (L.length > 1) { const i = await menu(esc(p.name), L.map((x, n) => [n + '', 'file', ltr(x.title), esc(x.code)])); if (!i) return; f = L[+i]; }
+  const q = inSheet(alias || p.name); if (viewer.isOpen() && viewer.current() === f.id) return viewer.showFind(q); openFile(f.id, mk && f.marked, q);
+}
+viewer.setBoards(boardsOf, openBoard);
 // בלוחות חדרים (E8 מספרה) המספר לא מופיע ככותרת בגיליון, ולכן לא קופצים אליו
 const inSheet = n => /^E\d+ \(/.test(n) ? '' : mainNumber(n);
 const fact = (l, v, x = '', me) => v && v !== '-' ? `<div><dt>${l}</dt><dd>${me ? lk(v, me) : ltr(v)}${x}</dd></div>` : '';
@@ -159,7 +174,7 @@ const refresh = () => { const r = $('#res'); if (r && tab !== 's') r.innerHTML =
 const go = (s, rep) => { nav_[rep ? 'replace' : 'push'](s); apply(s); };
 const pos = {}, sk = () => cur ? 'p' + cur.key : tab;
 function apply(s) {
-  pos[sk()] = scrollY; if (viewer.isOpen() && !s.v) viewer.close(); const t = tab, c = cur; tab = s.t || 'p'; cur = s.p ? D.panelBy?.get(s.p) || null : null; if (s.v) return;
+  pos[sk()] = scrollY; if (viewer.isOpen() && !s.v) viewer.close(); const t = tab, c = cur; tab = s.t || 'p'; cur = s.p ? D.panelBy?.get(s.p) || null : null; if (s.v) { const f = D.fileBy?.get(s.f); if (f && !(viewer.isOpen() && viewer.current() === f.id)) viewer.open(f, { marked: !!s.mk && S.me.notes, find: s.q || '', back: true }); return; }
   if (t !== tab || c !== cur || !$('#app main')) { if (t !== tab) limit = 80; render('new'); scrollTo(0, splitOn() && tab === 'p' ? 0 : pos[sk()] || 0); }
 }
 nav_.init(s => apply(s || { t: 'p' }));
@@ -253,7 +268,7 @@ const A = {
   restoreB: async () => { const [f] = await pick('.json'); if (!f) return; try { const b = JSON.parse(await f.text()); if (b.app !== 'panels') throw 0; const L = b.items.filter(i => S.can(9) || i.owner === S.me.id || i.kind !== 'mark'); if (!await ask('שחזור מגיבוי', 'שחזר', 'pri', `<p>${L.length} עריכות וסימונים מתאריך ${when(b.at)} יחזרו. פריט שהשתנה מאז יחזור למצבו בגיבוי.</p>`)) return; await S.save(L.map(i => ({ id: i.id, kind: i.kind, data: i.data, shared: i.shared, deleted: false })), 'שחזור מגיבוי'); snack('שוחזר', 'בטל', undo); } catch { toast('זה לא קובץ גיבוי של האפליקציה', 5000); } },
   ...teamActions.A,
 };
-const openFile = (id, mk, fnd, note) => { const f = D.fileBy.get(id); if (!f) return; nav_.push({ t: tab, p: cur?.key, v: 1 }); viewer.open(f, { marked: !!mk && S.me.notes, find: fnd || '', note: note || '' }); };
+const openFile = (id, mk, fnd, note) => { const f = D.fileBy.get(id); if (!f) return; nav_.push({ t: tab, p: cur?.key, v: 1, f: id, mk: mk ? 1 : 0, q: fnd || '' }); viewer.open(f, { marked: !!mk && S.me.notes, find: fnd || '', note: note || '' }); };
 teamActions.render = () => render(true);
 
 // ---------- אירועים ----------

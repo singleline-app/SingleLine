@@ -22,23 +22,48 @@ const mine = i => i.owner === S.me.id || i.owner === 'local', editable = i => S.
 const pageMarks = () => V.file ? S.marksOf(V.file.id, V.pg) : [];
 const visible = i => showAll && !hideWho.has(mine(i) ? 'me' : i.owner) && !hideOne.has(i.id) && !hideGrp.has(gk(i.data));
 
-export async function open(file, { marked = false, find = '', page = 1, mark = '', note = '' } = {}) {
-  if (V.poly) finish(); V.baseTask?.cancel(); const my = ++V.tok, box = $('#viewer'), same = V.file?.id === file.id && !box.hidden; V.file = file; V.marked = marked && !!file.marked || !file.clean; V.find = find; V.pg = page; V.sel.clear(); if (!same) V.tool = ''; V.pick = null; V.items = V.vp = V.page = V.blob = null; V.k = 0; V.pv = false; if (!same) { V.fs = false; box.classList.remove('fs', 'ft'); } free();
+// ---------- לוחות לחיצים על השרטוט ----------
+let boardsOf = () => ({ list: [], own: [] }), openBoard = () => {}; const seen = new Map(), blo = { on: true, c: '#1f6fd0', ...LG('bl', {}) };
+export const setBoards = (f, g) => { boardsOf = f; openBoard = g; };
+export const current = () => V.file?.id;
+export const showFind = q => { $('#viewer .vfind input').value = q; search(q, true); };
+const leave = () => { if (V.file && V.vp && V.k) seen.set(V.file.id, { pg: V.pg, k: V.k, x: V.x, y: V.y, m: V.marked }); };
+const rx = t => t.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[\s\-_]+/g, '[\\s\\-_]*');
+// שם מלא של לוח בכל מקום בטקסט. מספר לבד: רק עם נקודה (61.4) ורק כשהוא כל הטקסט, או אחרי המילה "לוח". כך מספר מעגל או חתך כבל לא נחשבים ללוח
+function finder(b, own) {
+  const R = b.codes.filter(c => c.length > 2 && !own.includes(c)).map(c => /^[a-z][\w.\-\s]*\d[\w.\-]*$/i.test(c) ? new RegExp('(?<![a-z0-9.]|[a-z0-9]-)' + rx(c) + '(?![a-z0-9]|[.\\-][a-z0-9])') : /[א-ת]{2}/.test(c) && c.length > 4 ? new RegExp('(?<![א-ת])[למ]?-?' + rx(c) + '(?![א-ת\\d])') : null).filter(Boolean), n = b.num;
+  if (n && !own.includes(n)) { R.push(new RegExp('לוח\\s*(?:מס[\'׳.]?\\s*)?' + rx(n) + '(?![\\d]|\\.\\d)')); if (n.includes('.') && !['1.5', '2.5'].includes(n)) R.push(new RegExp('^\\s*(?:[למ]\\s*-?\\s*)?' + rx(n) + '\\s*$')); } return R;
+}
+function links() {
+  const e = $('#viewer .bl'); if (!e) return; e.innerHTML = ''; V.bl = []; const { list, own } = V.boards = boardsOf(V.file), b = $('#viewer [data-a="boards"]'); if (b) b.hidden = !list.length; if (!V.items || !list.length) return;
+  const F = list.map(x => [x.key, finder(x, own)]), at = new Map(); for (const i of V.items) { const t = i.s.toLowerCase(), K = F.filter(([, R]) => R.some(r => r.test(t))).map(x => x[0]); if (!K.length) continue; const g = i.r.map(v => Math.round(v / 4)).join(), o = at.get(g); if (o) o.K = [...new Set([...o.K, ...K])]; else at.set(g, { r: i.r, K }); }
+  V.bl = [...at.values()]; e.style.setProperty('--bl', blo.c); e.hidden = !blo.on; for (const { r } of V.bl) { const x = document.createElement('i'); x.style.cssText = `left:${r[0] - 2}px;top:${r[1] - 2}px;width:${r[2] - r[0] + 4}px;height:${r[3] - r[1] + 4}px`; e.append(x); }
+}
+const boardAt = (p, t) => { let o = null, d = t / V.k; for (const l of V.bl || []) { const q = Math.hypot(Math.max(l.r[0] - p[0], 0, p[0] - l.r[2]), Math.max(l.r[1] - p[1], 0, p[1] - l.r[3])); if (q <= d) { d = q; o = l; } } return o; };
+const DIR = { up: 'מזין את הלוח הזה', down: 'מוזן מהלוח הזה', in: 'מופיע בסכמה' };
+async function boardMenu(K) {
+  const L = V.boards.list.filter(b => !K || K.includes(b.key)), mk = V.marked; if (K && L.length === 1) return openBoard(L[0].key, mk);
+  const a = await menu(K ? 'איזה לוח לפתוח?' : 'לוחות מזינים ומוזנים', [...L.map((b, i) => [i + '', { up: 'up', down: 'down', in: 'panel' }[b.dir], esc(b.name), esc([DIR[b.dir], b.desc, b.bld].filter(Boolean).join(' · '))]), !K && ['o', 'gear', 'סימון הלוחות על השרטוט', blo.on ? 'מוצג' : 'מוסתר']]); if (!a) return; if (a !== 'o') return openBoard(L[+a].key, mk);
+  const o = await form('סימון הלוחות על השרטוט', [['on', 'סימון הלוחות שאפשר ללחוץ עליהם', { opts: [['1', 'מוצג'], ['', 'מוסתר']], hint: 'גם כשהסימון מוסתר, הלחיצה עובדת.' }], ['c', 'צבע הסימון', { type: 'color' }]], { on: blo.on ? '1' : '', c: blo.c }); if (o) { blo.on = !!o.on; blo.c = o.c; LP('bl', blo); links(); }
+}
+export async function open(file, { marked = false, find = '', page = 1, mark = '', note = '', back = false } = {}) {
+  leave(); const was = back && seen.get(file.id); if (was) { page = was.pg; marked = was.m; }
+  if (V.poly) finish(); V.baseTask?.cancel(); const my = ++V.tok, box = $('#viewer'), same = V.file?.id === file.id && !box.hidden; V.file = file; V.marked = marked && !!file.marked || !file.clean; V.find = find; V.pg = page; V.sel.clear(); if (!same) V.tool = ''; V.pick = null; V.bl = V.items = V.vp = V.page = V.blob = null; V.k = 0; V.pv = false; if (!same) { V.fs = false; box.classList.remove('fs', 'ft'); } free();
   box.hidden = false; document.body.classList.add('lock'); const both = file.clean && file.marked;
   box.innerHTML = `<div class="vbar"><button class="ib" data-a="close" aria-label="חזרה">${ic('back')}</button><div class="vt"><b>${esc(file.title)}</b><span dir="ltr">${esc(file.code)}</span></div>
    ${both ? `<div class="seg"><button data-a="clean" class="${V.marked ? '' : 'on'}">נקי</button><button data-a="marked" class="${V.marked ? 'on' : ''}">עם הערות</button></div>` : ''}
-   <button class="ib" data-a="layers" aria-label="סימונים: מי רואים" title="סימונים">${ic('layers')}</button><button class="ib" data-a="share" aria-label="שליחה, הדפסה והורדה" title="שליחה, הדפסה והורדה">${ic('share')}</button></div>
+   <button class="ib" data-a="boards" aria-label="לוחות מזינים ומוזנים" title="לוחות מזינים ומוזנים" hidden>${ic('panel')}</button><button class="ib" data-a="layers" aria-label="סימונים: מי רואים" title="סימונים">${ic('layers')}</button><button class="ib" data-a="share" aria-label="שליחה, הדפסה והורדה" title="שליחה, הדפסה והורדה">${ic('share')}</button></div>
    ${S.can(2) ? `<div class="vtools" role="toolbar" aria-label="כלי סימון"><button data-t="" title="הזזה ובחירה">${ic('hand')}</button>${M.TOOLS.map(t => `<button data-t="${t[0]}" title="${t[2]}" aria-label="${t[2]}">${ic(t[1])}</button>`).join('')}<i></i><button data-a="undo" title="ביטול (Ctrl+Z)" aria-label="ביטול">${ic('undo')}</button><button data-a="redo" title="החזרה (Ctrl+Y)" aria-label="החזרה">${ic('redo')}</button><button data-a="opts" title="הגדרות סימון" aria-label="הגדרות סימון">${ic('gear')}</button>${V.marked && S.can(3) ? `<button data-a="pick" title="הסרת סימונים שכבר קיימים בקובץ">${ic('trash')}<span>סימון קיים</span></button>` : ''}</div>` : ''}
    <div class="fsb"><button class="ib" data-a="full" aria-label="יציאה ממסך מלא" title="יציאה ממסך מלא">${ic('unfull')}</button>${S.can(2) ? `<button class="ib" data-a="fst" aria-label="כלי סימון" title="כלי סימון">${ic('edit')}</button>` : ''}</div>
-   <div class="stage"><div class="world"><canvas class="base"></canvas></div><canvas class="hi"></canvas><div class="marks"></div><svg class="mk"></svg></div><div class="vprop" hidden></div><aside class="vlay" hidden></aside>
+   <div class="stage"><div class="world"><canvas class="base"></canvas></div><canvas class="hi"></canvas><div class="bl"></div><div class="marks"></div><svg class="mk"></svg></div><div class="vprop" hidden></div><aside class="vlay" hidden></aside>
    <div class="vfind">${ic('search')}<input type="search" placeholder="${small() ? 'חיפוש' : 'חיפוש בתוך הגיליון'}" value="${esc(find)}" dir="auto" aria-label="חיפוש בתוך הגיליון"><span class="cnt"></span><button class="ib" data-a="prev" aria-label="הקודם">${ic('up')}</button><button class="ib" data-a="next" aria-label="הבא">${ic('down')}</button><i></i><span class="pgs"></span><button class="ib" data-a="turn" aria-label="סיבוב התצוגה" title="סיבוב התצוגה">${ic('turn')}</button><button class="ib" data-a="full" aria-label="מסך מלא" title="מסך מלא">${ic('full')}</button><button class="ib" data-a="out" aria-label="הקטן">${ic('minus')}</button><button class="ib" data-a="in" aria-label="הגדל">${ic('plus')}</button><button class="ib" data-a="fit" aria-label="התאם למסך">${ic('fit')}</button></div>`;
-  wire(box); tools(); msg('טוען…'); let foc = !mark; const go = () => { if (!foc) { foc = true; focus(mark); } };
+  wire(box); tools(); links(); msg('טוען…'); let foc = !mark && !was; const go = () => { if (foc) return; foc = true; if (mark) return focus(mark); V.k = was.k; V.x = was.x; V.y = was.y; put(); };
   try {
     const key = V.key = V.marked ? file.marked : file.clean, hid = file.hide?.[key], job = fetchFile(key, V.marked ? 'marked' : 'clean'); job.catch(() => {}); V.pk = p => [key, ...(hid || []), p].join('|');
     await early(my); if (my !== V.tok) return; if (V.pv) go(); let blob = await job; if (my !== V.tok) return;
     if (hid?.length) blob = await strip(blob, hid); if (my !== V.tok) return; V.blob = blob;
     const doc = await pdfjs.getDocument({ data: await blob.arrayBuffer(), isEvalSupported: false }).promise; if (my !== V.tok) { doc.destroy(); return; }
-    V.doc?.destroy(); V.doc = doc; await show(my, go); if (my !== V.tok) return; await texts(my); if (my !== V.tok) return; const found = note && locate(note); if (find) search(find, !mark && !found, found); if (note && !found) toast(V.hits?.length ? 'המקום המדויק של ההערה לא אותר. מוצג הלוח.' : 'המקום המדויק של ההערה לא אותר בגיליון.', 5000);
+    V.doc?.destroy(); V.doc = doc; await show(my, go); if (my !== V.tok) return; await texts(my); if (my !== V.tok) return; const found = note && locate(note); if (find) search(find, !mark && !found && !was, found); if (note && !found) toast(V.hits?.length ? 'המקום המדויק של ההערה לא אותר. מוצג הלוח.' : 'המקום המדויק של ההערה לא אותר בגיליון.', 5000);
   } catch (e) { if (my === V.tok) msg(e.message || 'פתיחת הקובץ נכשלה'); }
 }
 // המקום של הערה ליועץ בשרטוט "עם הערות", לפי המספר שלה בהערות שבקובץ
@@ -58,11 +83,11 @@ function size() { V.rot = turned(); for (const q of ['.base', '.world', '.mk']) 
 // משחררים את זיכרון הציור מיד. באייפון הוא לא משתחרר לבד בזמן
 const free = () => document.querySelectorAll('#viewer canvas').forEach(c => { c.width = c.height = 0; });
 async function show(my, then) { const page = await V.doc.getPage(Math.min(V.pg, V.doc.numPages)); if (my !== V.tok) return; const old = V.vp; V.vp = page.getViewport({ scale: 1 }); V.page = page; const n = V.doc.numPages; $('#viewer .pgs').innerHTML = n > 1 ? `<button class="ib" data-a="pgup" aria-label="עמוד קודם">${ic('back')}</button>${V.pg}/${n}<button class="ib flip" data-a="pgdn" aria-label="עמוד הבא">${ic('back')}</button>` : ''; if (V.pv && Math.abs(old.width - V.vp.width) + Math.abs(old.height - V.vp.height) > 2) V.pv = false; if (!V.pv) { size(); fit(); draw(); then?.(); msg('טוען…'); await base(my); } if (my !== V.tok) return; msg(''); sharp(); }
-async function goPage(p) { if (!V.doc || p < 1 || p > V.doc.numPages) return; if (V.poly) finish(); V.baseTask?.cancel(); V.hiTask?.cancel(); const my = ++V.tok; V.page?.cleanup(); V.page = V.items = null; V.pv = false; V.pg = p; V.sel.clear(); $('#viewer .hi').style.visibility = 'hidden'; await early(my); if (my !== V.tok) return; await show(my); if (my !== V.tok) return; await texts(my); if (my !== V.tok) return; const q = $('.vfind input', $('#viewer')).value; search(q, !!q); }
+async function goPage(p) { if (!V.doc || p < 1 || p > V.doc.numPages) return; if (V.poly) finish(); V.baseTask?.cancel(); V.hiTask?.cancel(); const my = ++V.tok; V.page?.cleanup(); V.page = V.items = null; links(); V.pv = false; V.pg = p; V.sel.clear(); $('#viewer .hi').style.visibility = 'hidden'; await early(my); if (my !== V.tok) return; await show(my); if (my !== V.tok) return; await texts(my); if (my !== V.tok) return; const q = $('.vfind input', $('#viewer')).value; search(q, !!q); }
 // הסרת הערות PDF קיימות, על עותק בזיכרון בלבד. הקובץ המקורי לא משתנה
 async function strip(blob, ids) { const { PDFDocument } = await pdfLib(), d = await PDFDocument.load(await blob.arrayBuffer(), { updateMetadata: false }), set = new Set(ids); for (const p of d.getPages()) { const a = p.node.Annots(); if (a) for (let i = a.size() - 1; i >= 0; i--) if (set.has(a.get(i)?.objectNumber + 'R')) a.remove(i); } return new Blob([await d.save({ updateFieldAppearances: false })], { type: 'application/pdf' }); }
 export function close() {
-  if (V.poly) finish(); nav.watch('mark', false);
+  leave(); if (V.poly) finish(); nav.watch('mark', false);
   V.tok++; clearTimeout(V.t); V.hiTask?.cancel(); V.baseTask?.cancel(); V.fs = false; free(); V.doc?.destroy(); V.doc = V.page = V.items = V.file = V.vp = null; V.sel.clear(); const b = $('#viewer'); b.hidden = true; b.innerHTML = ''; b.classList.remove('fs', 'ft'); V.blob = null; document.body.classList.remove('lock');
 }
 export const isOpen = () => !$('#viewer').hidden;
@@ -83,7 +108,7 @@ const origin = () => { const o = toView([0, 0]); return [V.x + o[0] * V.k, V.y +
 function put() {
   const r = rect(), [w, h] = dims(), W = w * V.k, H = h * V.k, pad = 60; V.rw = r.width; V.rh = r.height;
   V.x = Math.min(r.width - pad, Math.max(pad - W, V.x)); V.y = Math.min(r.height - pad, Math.max(pad - H, V.y));
-  const o = origin(); for (const q of ['.marks', '.world', '.mk']) $('#viewer ' + q).style.transform = `translate(${o[0]}px,${o[1]}px) rotate(${V.rot}deg) scale(${V.k})`; $('#viewer .hi').style.visibility = 'hidden';
+  const o = origin(); for (const q of ['.marks', '.bl', '.world', '.mk']) $('#viewer ' + q).style.transform = `translate(${o[0]}px,${o[1]}px) rotate(${V.rot}deg) scale(${V.k})`; $('#viewer .hi').style.visibility = 'hidden';
   $('#viewer .mk').style.setProperty('--px', 1 / V.k); V.hiTask?.cancel(); clearTimeout(V.t); V.t = setTimeout(sharp, 160); if (V.sel.size && V.hk !== V.k) grips();
 }
 function fit() { const r = rect(), [w, h] = dims(); V.fk = V.k = Math.min(r.width / w, r.height / h) * .98; V.min = V.k * .7; V.x = (r.width - w * V.k) / 2; V.y = (r.height - h * V.k) / 2; put(); }
@@ -105,9 +130,9 @@ async function sharp() {
 async function texts(my) {
   const out = [], box = r => { const [a, b, c, d] = V.vp.convertToViewportRectangle(r); return [Math.min(a, c), Math.min(b, d), Math.max(a, c), Math.max(b, d)]; };
   const an = await V.page.getAnnotations(); if (my !== V.tok) return; V.links = an.filter(a => a.subtype === 'Link' && Array.isArray(a.dest)).map(a => ({ r: box(a.rect), d: a.dest })); V.annots = an.filter(a => a.titleObj?.str !== 'AutoCAD SHX Text' && !['Popup', 'Link', 'Widget'].includes(a.subtype) && !a.hidden).map(a => ({ id: a.id, r: box(a.rect), t: [a.contentsObj?.str, ...(a.textContent || [])].filter(Boolean).join(' ') }));
-  for (const a of an) if (a.titleObj?.str === 'AutoCAD SHX Text' && a.contentsObj?.str) out.push({ t: norm(a.contentsObj.str), r: box(a.rect) });
-  for (const i of (await V.page.getTextContent()).items) if (i.str?.trim()) { const [x, y] = [i.transform[4], i.transform[5]]; out.push({ t: norm(i.str), r: box([x, y, x + (i.transform[1] ? -i.height : i.width), y + (i.transform[1] ? i.width : i.height)]) }); }
-  if (my === V.tok) V.items = out;
+  for (const a of an) if (a.titleObj?.str === 'AutoCAD SHX Text' && a.contentsObj?.str) out.push({ s: a.contentsObj.str, t: norm(a.contentsObj.str), r: box(a.rect) });
+  for (const i of (await V.page.getTextContent()).items) if (i.str?.trim()) { const [x, y] = [i.transform[4], i.transform[5]]; out.push({ s: i.str, t: norm(i.str), r: box([x, y, x + (i.transform[1] ? -i.height : i.width), y + (i.transform[1] ? i.width : i.height)]) }); }
+  if (my === V.tok) { V.items = out; links(); }
 }
 function search(q, go, keep) {
   const t = norm(q), m = $('#viewer .marks'), c = $('#viewer .cnt'); keep || (m.innerHTML = ''); V.hits = []; V.at = 0; if (!t || !V.items) { c.textContent = ''; return; }
@@ -219,7 +244,7 @@ function act(a, el) {
     case 'fb': return fmt('b', 0, 1); case 'fi': return fmt('i', 1, 0); case 'fu': return fmt('u', 1, 0); case 'rl': case 'rr': return upd(L, d => M.turn(d, a === 'rr' ? 15 : -15), 'סיבוב');
     case 'pend': return finish(); case 'pcl': return finish(true); case 'pback': return dropPt(); case 'gnew': return askGroup().then(g => { if (g) { setCur(g); draw(); toast('סימונים חדשים ייכנסו לקבוצה ' + g); } });
     case 'opts': return form('הגדרות סימון', [['lp', 'זכוכית מגדלת בזמן סימון במגע', { opts: [['1', 'מופעלת'], ['', 'כבויה']] }], ['sh', 'יישור צורות בעט ובמרקר', { opts: [['1', 'מופעל'], ['', 'כבוי']], hint: 'מחזיקים רגע בסוף הציור, והקו הופך לקו ישר, למסלול או לצורה.' }]], { lp: opt.lp ? '1' : '', sh: opt.sh ? '1' : '' }).then(o => { if (o) { opt.lp = !!o.lp; opt.sh = !!o.sh; LP('op', opt); } });
-    case 'close': return nav.up(); case 'clean': case 'marked': if ((a === 'marked') !== V.marked) open(V.file, { marked: a === 'marked', find: $('.vfind input', $('#viewer')).value, page: V.pg }); return; case 'share': return share();
+    case 'boards': return boardMenu(); case 'close': return nav.up(); case 'clean': case 'marked': if ((a === 'marked') !== V.marked) open(V.file, { marked: a === 'marked', find: $('.vfind input', $('#viewer')).value, page: V.pg }); return; case 'share': return share();
     case 'layers': { const e = $('#viewer .vlay'); e.hidden = !e.hidden; if (!e.hidden) layers(); return layered(); }
     case 'undo': return V.poly ? dropPt() : S.canUndo() ? S.doUndo() : toast('אין מה לבטל'); case 'redo': return S.canRedo() ? S.doRedo() : toast('אין מה להחזיר');
     case 'fill': if (L.length) { const v = !S.items.get(L[0]).data.fl; upd(L, d => ({ ...d, fl: v })); style.fl = v; } else style.fl = !style.fl; LP('st', style); return props();
@@ -252,7 +277,7 @@ function wire(box) {
   };
   s.onpointermove = e => { drag(e); if (opt.lp && e.pointerType === 'touch' && pts.size === 1 && cur && (['new', 'size', 'rot', 'pt'].includes(cur.k) || cur.k === 'move' && V.drag)) loupe(e); };
   const drag = e => {
-    if (!pts.has(e.pointerId)) { if (V.poly && e.pointerType === 'mouse' && V.k) { V.pp = e.shiftKey ? snap(V.poly.at(-1), P(e), 45) : P(e); draft(); } return; } const o = pts.get(e.pointerId); moved += Math.hypot(e.clientX - o.x, e.clientY - o.y); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); const m = mid(), p = P(e);
+    if (!pts.has(e.pointerId)) { s.classList.toggle('onb', e.pointerType === 'mouse' && !V.tool && !V.pick && !!V.k && !!boardAt(P(e), 3)); if (V.poly && e.pointerType === 'mouse' && V.k) { V.pp = e.shiftKey ? snap(V.poly.at(-1), P(e), 45) : P(e); draft(); } return; } const o = pts.get(e.pointerId); moved += Math.hypot(e.clientX - o.x, e.clientY - o.y); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); const m = mid(), p = P(e);
     if (pts.size === 1 && cur) {
       if (cur.k === 'erase') return wipe(e);
       if (cur.k === 'pt') { V.pp = e.shiftKey && V.poly ? snap(V.poly.at(-1), p, 45) : p; return draft(); }
@@ -275,7 +300,7 @@ function wire(box) {
     if (moved > 8) return;
     if (c?.k === 'move') { if (c.add) { c.was ? V.sel.delete(c.id) : V.sel.add(c.id); } else V.sel = new Set([c.id]); return draw(); }
     if (V.sel.size) { V.sel.clear(); return draw(); }
-    const l = V.links?.find(q => p[0] >= q.r[0] && p[0] <= q.r[2] && p[1] >= q.r[1] && p[1] <= q.r[3]); if (l) { const d = l.d, t = d[1]?.name, B = t === 'FitR' ? V.vp.convertToViewportRectangle(d.slice(2, 6)) : t === 'XYZ' ? (([x, y]) => [x, y, x + 500, y + 300])(V.vp.convertToViewportPoint(d[2] || 0, d[3] || 0)) : null; if (B) zoomTo([Math.min(B[0], B[2]), Math.min(B[1], B[3]), Math.max(B[0], B[2]), Math.max(B[1], B[3])], .9); }
+    const bd = boardAt(p, e.pointerType === 'touch' ? 9 : 3), l = V.links?.find(q => p[0] >= q.r[0] && p[0] <= q.r[2] && p[1] >= q.r[1] && p[1] <= q.r[3]); if (bd && !(l && V.file.kind === 'scheme')) { const my = V.tok; setTimeout(() => my === V.tok && boardMenu(bd.K), e.pointerType === 'mouse' ? 0 : 120); return; } if (l) { const d = l.d, t = d[1]?.name, B = t === 'FitR' ? V.vp.convertToViewportRectangle(d.slice(2, 6)) : t === 'XYZ' ? (([x, y]) => [x, y, x + 500, y + 300])(V.vp.convertToViewportPoint(d[2] || 0, d[3] || 0)) : null; if (B) zoomTo([Math.min(B[0], B[2]), Math.min(B[1], B[3]), Math.max(B[0], B[2]), Math.max(B[1], B[3])], .9); }
   };
   s.ondblclick = e => { if (Date.now() - (V.dbl || 0) < 500) return; const id = e.target.closest?.('[data-m]')?.dataset.m, i = id && S.items.get(id); if (i?.data.t === 'text' && editable(i)) { V.sel = new Set([id]); return act('etext'); } if (V.tool || V.pick) return; const r = rect(); zoom(2.2, e.clientX - r.left, e.clientY - r.top); };
   s.addEventListener('wheel', e => { e.preventDefault(); if (!V.k) return; const r = rect(); zoom(Math.exp(-e.deltaY * (e.ctrlKey ? .01 : .0016)), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
@@ -296,7 +321,7 @@ function wire(box) {
     if (d.w || d.o) { e.preventDefault(); const st = d.w ? hideWho : hideOne, k = d.w || d.o; st.has(k) ? st.delete(k) : st.add(k); LP('hw', [...hideWho]); LP('ho', [...hideOne]); return draw(); } if (d.a) act(d.a, b);
   };
 }
-S.onChange(k => { if (!isOpen() || !V.vp) return; if (k === 'data') { const f = S.D.fileBy.get(V.file.id); if (f) V.file = f; } draw(); });
+S.onChange(k => { if (!isOpen() || !V.vp) return; if (k === 'data') { const f = S.D.fileBy.get(V.file.id); if (f) V.file = f; links(); } draw(); });
 // בזמן קו נקודות: Enter מסיים, Backspace או Ctrl+Z מוחק נקודה, Esc מבטל
 addEventListener('keydown', e => { if (!V.poly || !isOpen() || document.querySelector('dialog[open]') || /INPUT|SELECT/.test(e.target.tagName)) return; const f = e.key === 'Enter' ? () => finish() : e.key === 'Backspace' || (e.ctrlKey || e.metaKey) && e.code === 'KeyZ' ? dropPt : e.key === 'Escape' ? () => { V.poly = V.pp = null; draw(); } : 0; if (f) { e.preventDefault(); e.stopImmediatePropagation(); f(); } }, true);
 // ברקע משחררים את הציור החד, כדי שהטלפון לא יסגור את האפליקציה
