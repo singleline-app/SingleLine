@@ -12,12 +12,14 @@ const say = m => { st.msg = m; onStatus('status'); };
 export const config = () => { try { return JSON.parse(localStorage.getItem(CFG) || '{}'); } catch { return {}; } };
 export const isAdmin = () => st.role === 'admin';
 const NET = /failed to fetch|network|load failed|fetch failed|paused/i;
-const HE = [[/invalid login/i, 'האימייל או הסיסמה שגויים'], [/email exists/, 'האימייל הזה כבר קיים'], [/bad email/, 'כתובת האימייל לא תקינה'], [/password too short|at least 6|weak/i, 'הסיסמה קצרה או חלשה מדי. צריך 8 תווים לפחות.'], [/not allowed|row-level security/i, 'אין לך הרשאה לפעולה הזאת'], [/failed to fetch|network|load failed|fetch failed/i, 'אין תשובה מהענן. בדוק את החיבור לאינטרנט.'], [/same.*password|different from the old/i, 'זו הסיסמה הקיימת. בחר סיסמה אחרת.'], [/schema cache|does not exist|could not find/i, 'צריך להריץ פעם אחת את supabase.sql בענן']];
+const HE = [[/cloud-quota/, 'מכסת הענן נגמרה. השינויים שמורים במכשיר ויעלו כשהמכסה תתחדש.'], [/invalid login/i, 'האימייל או הסיסמה שגויים'], [/email exists/, 'האימייל הזה כבר קיים'], [/bad email/, 'כתובת האימייל לא תקינה'], [/password too short|at least 6|weak/i, 'הסיסמה קצרה או חלשה מדי. צריך 8 תווים לפחות.'], [/not allowed|row-level security/i, 'אין לך הרשאה לפעולה הזאת'], [/failed to fetch|network|load failed|fetch failed/i, 'אין תשובה מהענן. בדוק את החיבור לאינטרנט.'], [/same.*password|different from the old/i, 'זו הסיסמה הקיימת. בחר סיסמה אחרת.'], [/schema cache|does not exist|could not find/i, 'צריך להריץ פעם אחת את supabase.sql בענן']];
 export const he = e => { const m = String(e?.message || e); return (HE.find(x => x[0].test(m)) || [0, m])[1]; };
 const chk = r => { if (r.error) throw Object.assign(new Error(he(r.error)), { code: r.error.code }); return r.data; };
 const load = () => window.supabase ? Promise.resolve() : (lib ||= new Promise((ok, no) => { const e = document.createElement('script'); e.src = 'lib/supabase.js'; e.onload = ok; e.onerror = () => { lib = null; no(new Error('ספריית הענן לא נטענה')); }; document.head.append(e); }));
+// חריגה ממכסה (402) נחשבת כמו "אין רשת": לא מנתקים את המשתמש ולא מוותרים על שינויים
+const quotaFetch = async (u, o) => { const r = await fetch(u, o); if (r.status === 402) throw new TypeError('Failed to fetch: cloud-quota'); return r; };
 async function client() {
-  const c = config(); if (!c.url || !c.key) return null; await load(); if (sb) return sb; sb = window.supabase.createClient(c.url, c.key, { auth: { storageKey: 'singleline.auth' } });
+  const c = config(); if (!c.url || !c.key) return null; await load(); if (sb) return sb; sb = window.supabase.createClient(c.url, c.key, { auth: { storageKey: 'singleline.auth' }, global: { fetch: quotaFetch } });
   // השרת ביטל את הכניסה (עובד שהוסר או סיסמה שהוחלפה): נועלים את הנתונים עד כניסה מחדש
   sb.auth.onAuthStateChange(ev => { if (ev === 'SIGNED_OUT' && st.role) setTimeout(async () => { if (!st.role) return; await forget(); say('צריך להיכנס שוב.'); onStatus('user'); }); }); return sb;
 }
@@ -94,7 +96,7 @@ async function push() {
 }
 // השרת סירב: מחזירים את מה שיש בענן ומודיעים
 async function reject(x, e) {
-  const { data } = await sb.from('items').select('*').eq('id', x.id).maybeSingle(); x.dirty = 0; x.rev = -1; if (data) await S.fromCloud([data]); else await S.drop([x.id]); onStatus('denied', e.message);
+  const { data, error } = await sb.from('items').select('*').eq('id', x.id).maybeSingle(); if (error) throw error; x.dirty = 0; x.rev = -1; if (data) await S.fromCloud([data]); else await S.drop([x.id]); onStatus('denied', e.message);
 }
 async function pullItems(first) {
   let cur = await db.get('kv', 'rev') || 0; const cut = cur;
