@@ -1,3 +1,4 @@
+import { layer } from './nav.js';
 export const $ = (s, r = document) => r.querySelector(s);
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const fmtDate = d => { const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(d || ''); return m ? `${m[3]}.${m[2]}.${m[1]}` : ''; };
@@ -20,7 +21,7 @@ export function snack(t, act, fn, ms = 7000) { toast('', ms); const e = $('#toas
 export function dialog(title, body, { wide, foot = '', init } = {}) {
   return new Promise(res => {
     const d = document.createElement('dialog'); d.className = wide ? 'wide' : ''; d.innerHTML = `<header><h2>${esc(title)}</h2><button type="button" class="ib" data-x aria-label="סגירה">${ic('x')}</button></header><div class="dbody">${body}</div>${foot ? `<footer>${foot}</footer>` : ''}`;
-    let val = null; const close = v => { val = v; d.close(); }; d.onclose = () => { d.remove(); res(val); };
+    let val = null; const close = v => { val = v; d.close(); }, off = layer(() => d.close()); d.onclose = () => { d.remove(); off(); res(val); };
     d.addEventListener('click', e => { if (e.target === d || e.target.closest('[data-x]')) close(null); const v = e.target.closest('[data-v]'); if (v) close(v.dataset.v); });
     document.body.append(d); init?.(d, close); d.showModal();
   });

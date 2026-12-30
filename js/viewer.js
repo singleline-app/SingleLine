@@ -3,6 +3,7 @@ import { $, esc, ic, toast, snack, menu, form, saveFile, safeName, when } from '
 import { fetchFile } from './cloud.js';
 import * as S from './store.js';
 import * as M from './marks.js';
+import * as nav from './nav.js';
 import { pdfLib, send } from './exporter.js';
 pdfjs.GlobalWorkerOptions.workerSrc = new URL('../lib/pdf.worker.min.mjs', import.meta.url).href;
 const V = { doc: null, page: null, tok: 0, sel: new Set(), tool: '', pg: 1 };
@@ -15,7 +16,7 @@ const mine = i => i.owner === S.me.id || i.owner === 'local', editable = i => S.
 const pageMarks = () => V.file ? S.marksOf(V.file.id, V.pg) : [];
 const visible = i => showAll && !hideWho.has(mine(i) ? 'me' : i.owner) && !hideOne.has(i.id);
 
-export async function open(file, { marked = false, find = '', page = 1, mark = '' } = {}) {
+export async function open(file, { marked = false, find = '', page = 1, mark = '', note = '' } = {}) {
   const my = ++V.tok, box = $('#viewer'), same = V.file?.id === file.id && !box.hidden; V.file = file; V.marked = marked && !!file.marked || !file.clean; V.find = find; V.pg = page; V.sel.clear(); if (!same) V.tool = ''; V.pick = null; V.items = null; V.vp = null;
   box.hidden = false; document.body.classList.add('lock'); const both = file.clean && file.marked;
   box.innerHTML = `<div class="vbar"><button class="ib" data-a="close" aria-label="חזרה">${ic('back')}</button><div class="vt"><b>${esc(file.title)}</b><span dir="ltr">${esc(file.code)}</span></div>
@@ -29,14 +30,20 @@ export async function open(file, { marked = false, find = '', page = 1, mark = '
     const key = V.key = V.marked ? file.marked : file.clean; let blob = await fetchFile(key, V.marked ? 'marked' : 'clean'); if (my !== V.tok) return;
     const hid = file.hide?.[key]; if (hid?.length) blob = await strip(blob, hid); if (my !== V.tok) return; V.blob = blob;
     const doc = await pdfjs.getDocument({ data: await blob.arrayBuffer(), isEvalSupported: false }).promise; if (my !== V.tok) { doc.destroy(); return; }
-    V.doc?.destroy(); V.doc = doc; await show(my); if (my !== V.tok) return; $('.vmsg', box)?.remove(); fit(); draw(); if (mark) focus(mark); await texts(my); if (find && my === V.tok) search(find, !mark);
+    V.doc?.destroy(); V.doc = doc; await show(my); if (my !== V.tok) return; $('.vmsg', box)?.remove(); fit(); draw(); if (mark) focus(mark); await texts(my); if (my !== V.tok) return; const found = note && locate(note); if (find) search(find, !mark && !found, found); if (note && !found) toast(V.hits?.length ? 'המקום המדויק של ההערה לא אותר. מוצג הלוח.' : 'המקום המדויק של ההערה לא אותר בגיליון.', 5000);
   } catch (e) { if (my === V.tok) { const m = $('.vmsg', box); if (m) m.textContent = e.message || 'פתיחת הקובץ נכשלה'; else toast(e.message); } }
+}
+// המקום של הערה ליועץ בשרטוט "עם הערות", לפי המספר שלה בהערות שבקובץ
+function locate(no) {
+  const n = String(no).match(/\d+/)?.[0]; if (!n || !V.annots) return false; const re = new RegExp('(^|[^\\d.])' + n + '(?![\\d.]*\\d)'), L = V.annots.filter(a => re.test(a.t) && a.r[2] > a.r[0]).sort((a, b) => a.t.length - b.t.length), r = L[0]?.r || V.items?.find(i => i.t === 'הערה' + n)?.r; if (!r) return false;
+  const p = 30; zoomTo([r[0] - p, r[1] - p, r[2] + p, r[3] + p], .4); const e = document.createElement('i'); e.className = 'on nt'; e.style.cssText = `left:${r[0] - 4}px;top:${r[1] - 4}px;width:${r[2] - r[0] + 8}px;height:${r[3] - r[1] + 8}px`; $('#viewer .marks').append(e); return true;
 }
 async function show(my) { const page = V.page = await V.doc.getPage(Math.min(V.pg, V.doc.numPages)); V.vp = page.getViewport({ scale: 1 }); const n = V.doc.numPages; $('#viewer .pgs').innerHTML = n > 1 ? `<button class="ib" data-a="pgup" aria-label="עמוד קודם">${ic('back')}</button>${V.pg}/${n}<button class="ib flip" data-a="pgdn" aria-label="עמוד הבא">${ic('back')}</button>` : ''; await base(my); }
 async function goPage(p) { if (p < 1 || p > V.doc.numPages) return; const my = V.tok; V.pg = p; V.sel.clear(); await show(my); fit(); draw(); await texts(my); const q = $('.vfind input', $('#viewer')).value; search(q, !!q); }
 // הסרת הערות PDF קיימות, על עותק בזיכרון בלבד. הקובץ המקורי לא משתנה
 async function strip(blob, ids) { const { PDFDocument } = await pdfLib(), d = await PDFDocument.load(await blob.arrayBuffer(), { updateMetadata: false }), set = new Set(ids); for (const p of d.getPages()) { const a = p.node.Annots(); if (a) for (let i = a.size() - 1; i >= 0; i--) if (set.has(a.get(i)?.objectNumber + 'R')) a.remove(i); } return new Blob([await d.save({ updateFieldAppearances: false })], { type: 'application/pdf' }); }
 export function close() {
+  nav.watch('mark', false);
   V.tok++; V.hiTask?.cancel(); V.doc?.destroy(); V.doc = V.page = V.items = V.file = V.vp = null; V.sel.clear(); const b = $('#viewer'); b.hidden = true; b.innerHTML = ''; document.body.classList.remove('lock');
 }
 export const isOpen = () => !$('#viewer').hidden;
@@ -68,13 +75,13 @@ async function sharp() {
 // טקסט של AutoCAD שמור כהערות נסתרות, בנוסף לטקסט הרגיל
 async function texts(my) {
   const out = [], box = r => { const [a, b, c, d] = V.vp.convertToViewportRectangle(r); return [Math.min(a, c), Math.min(b, d), Math.max(a, c), Math.max(b, d)]; };
-  const an = await V.page.getAnnotations(); if (my !== V.tok) return; V.links = an.filter(a => a.subtype === 'Link' && Array.isArray(a.dest)).map(a => ({ r: box(a.rect), d: a.dest })); V.annots = an.filter(a => a.titleObj?.str !== 'AutoCAD SHX Text' && !['Popup', 'Link', 'Widget'].includes(a.subtype) && !a.hidden).map(a => ({ id: a.id, r: box(a.rect) }));
+  const an = await V.page.getAnnotations(); if (my !== V.tok) return; V.links = an.filter(a => a.subtype === 'Link' && Array.isArray(a.dest)).map(a => ({ r: box(a.rect), d: a.dest })); V.annots = an.filter(a => a.titleObj?.str !== 'AutoCAD SHX Text' && !['Popup', 'Link', 'Widget'].includes(a.subtype) && !a.hidden).map(a => ({ id: a.id, r: box(a.rect), t: [a.contentsObj?.str, ...(a.textContent || [])].filter(Boolean).join(' ') }));
   for (const a of an) if (a.titleObj?.str === 'AutoCAD SHX Text' && a.contentsObj?.str) out.push({ t: norm(a.contentsObj.str), r: box(a.rect) });
   for (const i of (await V.page.getTextContent()).items) if (i.str?.trim()) { const [x, y] = [i.transform[4], i.transform[5]]; out.push({ t: norm(i.str), r: box([x, y, x + (i.transform[1] ? -i.height : i.width), y + (i.transform[1] ? i.width : i.height)]) }); }
   if (my === V.tok) V.items = out;
 }
-function search(q, go) {
-  const t = norm(q), m = $('#viewer .marks'), c = $('#viewer .cnt'); m.innerHTML = ''; V.hits = []; V.at = 0; if (!t || !V.items) { c.textContent = ''; return; }
+function search(q, go, keep) {
+  const t = norm(q), m = $('#viewer .marks'), c = $('#viewer .cnt'); keep || (m.innerHTML = ''); V.hits = []; V.at = 0; if (!t || !V.items) { c.textContent = ''; return; }
   const num = /^\d+(\.\d+)*$/.test(t), re = num && new RegExp('(^|[^\\d.])' + t.replace(/\./g, '\\.') + '(?![\\d.]*\\d)');
   let h = V.items.filter(i => num ? re.test(i.t) : i.t.includes(t));
   // כותרות לוח לפני מספרי מעגלים, גדול לפני קטן
@@ -92,11 +99,13 @@ function jump(i) {
 // ---------- סימונים ----------
 const ids = () => [...V.sel].filter(i => { const x = S.items.get(i); return x && !x.deleted && editable(x); });
 function draw() {
-  if (!V.vp) return; const L = pageMarks().filter(visible); for (const i of V.sel) if (!L.some(x => x.id === i)) V.sel.delete(i);
+  if (!V.vp) return; const L = pageMarks().filter(visible); for (const i of V.sel) if (!L.some(x => x.id === i)) V.sel.delete(i); if (!V.drag) layered();
   $('#viewer .mk').innerHTML = `<g class="all">${L.map(i => M.svg(i.id, V.drag?.map?.get(i.id) || i.data, V.sel.has(i.id) ? 'sel' : '')).join('')}</g><g class="tmp"></g><g class="hd"></g>`; grips(); props(); if (!$('#viewer .vlay').hidden) layers();
 }
 function grips() { const g = $('#viewer .mk .hd'); if (!g) return; V.hk = V.k; let h = ''; for (const id of V.sel) { const i = S.items.get(id); if (!i) continue; const m = V.drag?.map?.get(id) || i.data, [a, b, c, d] = M.bbox(m), p = 5 / V.k; h += `<rect class="box" x="${a - p}" y="${b - p}" width="${c - a + 2 * p}" height="${d - b + 2 * p}"/>`; if (V.sel.size === 1 && editable(i)) h += M.handles(m).map((q, n) => `<circle data-h="${n}" cx="${q[0]}" cy="${q[1]}" r="${(matchMedia('(pointer:coarse)').matches ? 13 : 8) / V.k}"/>`).join(''); } g.innerHTML = h; }
-function tools() { document.querySelectorAll('#viewer [data-t]').forEach(b => { const on = b.dataset.t === V.tool; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); const s = $('#viewer .stage'); s.style.cursor = V.pick ? 'pointer' : V.tool ? V.tool === 'erase' ? 'cell' : 'crosshair' : 'grab'; $('#viewer').classList.toggle('drawing', !!V.tool); props(); }
+// "אחורה" בזמן סימון: קודם יוצאים מהכלי, מהבחירה או מהרשימה, ורק אחר כך מהשרטוט
+const layered = () => nav.watch('mark', !!(V.tool || V.pick || V.sel.size || !$('#viewer .vlay')?.hidden), () => { const e = $('#viewer .vlay'); if (e) e.hidden = true; V.sel.clear(); setTool(''); });
+function tools() { layered(); document.querySelectorAll('#viewer [data-t]').forEach(b => { const on = b.dataset.t === V.tool; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); const s = $('#viewer .stage'); s.style.cursor = V.pick ? 'pointer' : V.tool ? V.tool === 'erase' ? 'cell' : 'crosshair' : 'grab'; $('#viewer').classList.toggle('drawing', !!V.tool); props(); }
 function setTool(t) { V.tool = t; V.pick = null; if (t) V.sel.clear(); $('#viewer .marks').querySelectorAll('.an').forEach(e => e.remove()); tools(); draw(); }
 function props() {
   const e = $('#viewer .vprop'); if (!e) return; const L = [...V.sel].map(i => S.items.get(i)).filter(Boolean), one = L[0]; if (V.pick) return;
@@ -142,8 +151,8 @@ async function hideAnnots(L) { const f = S.D.fileBy.get(V.file.id); await S.save
 function act(a, el) {
   const r = rect(), L = ids();
   switch (a) {
-    case 'close': return history.back(); case 'clean': case 'marked': if ((a === 'marked') !== V.marked) open(V.file, { marked: a === 'marked', find: $('.vfind input', $('#viewer')).value, page: V.pg }); return; case 'share': return share();
-    case 'layers': { const e = $('#viewer .vlay'); e.hidden = !e.hidden; if (!e.hidden) layers(); return; }
+    case 'close': return nav.up(); case 'clean': case 'marked': if ((a === 'marked') !== V.marked) open(V.file, { marked: a === 'marked', find: $('.vfind input', $('#viewer')).value, page: V.pg }); return; case 'share': return share();
+    case 'layers': { const e = $('#viewer .vlay'); e.hidden = !e.hidden; if (!e.hidden) layers(); return layered(); }
     case 'undo': return S.canUndo() ? S.doUndo() : toast('אין מה לבטל'); case 'redo': return S.canRedo() ? S.doRedo() : toast('אין מה להחזיר');
     case 'fill': if (L.length) { const v = !S.items.get(L[0]).data.fl; upd(L, d => ({ ...d, fl: v })); style.fl = v; } else style.fl = !style.fl; LP('st', style); return props();
     case 'vis': { const v = L.length ? !S.items.get(L[0]).shared : !style.share; if (L.length) S.save(L.map(i => ({ ...S.items.get(i), shared: v })), 'שינוי הרשאת צפייה'); style.share = v; LP('st', style); toast(v ? 'כל העובדים יראו את הסימון' : 'רק אתה והמנהל תראו את הסימון'); return props(); }
@@ -210,7 +219,7 @@ addEventListener('keydown', e => {
   if (!isOpen() || document.querySelector('dialog[open]')) return; const inF = /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && e.target.type !== 'range', c = e.ctrlKey || e.metaKey, k = e.code;
   if (c && k === 'KeyF') { e.preventDefault(); return $('#viewer .vfind input').focus(); } if (inF) { if (e.key === 'Escape') e.target.blur(); return; }
   const go = f => { e.preventDefault(); f(); };
-  if (e.key === 'Escape') { if (V.pick) act('pickno'); else if (V.tool) setTool(''); else if (V.sel.size) { V.sel.clear(); draw(); } else history.back(); } else if (k === 'Space') go(() => { V.space = true; });
+  if (e.key === 'Escape') { if (V.pick) act('pickno'); else if (V.tool) setTool(''); else if (V.sel.size) { V.sel.clear(); draw(); } else nav.up(); } else if (k === 'Space') go(() => { V.space = true; });
   else if (!S.can(2) || !V.vp) return; else if (c && k === 'KeyC') V.sel.size && go(copySel); else if (c && k === 'KeyX') V.sel.size && go(() => { copySel(); erase(ids()); }); else if (c && k === 'KeyV') clip.length && go(() => paste()); else if (c && k === 'KeyD') V.sel.size && go(() => act('dup')); else if (c && k === 'KeyA') go(() => { V.sel = new Set(pageMarks().filter(i => visible(i) && editable(i)).map(i => i.id)); draw(); });
   else if (e.key === 'Delete' || e.key === 'Backspace') go(() => erase(ids())); else if (e.key.startsWith('Arrow') && V.sel.size) go(() => { const s = (e.shiftKey ? 10 : 2) / V.k, d = { ArrowLeft: [-s, 0], ArrowRight: [s, 0], ArrowUp: [0, -s], ArrowDown: [0, s] }[e.key]; const L = ids(); L.length && upd(L, m => M.move(m, ...d), 'הזזה'); });
 });

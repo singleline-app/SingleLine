@@ -105,12 +105,15 @@ const cmp = (a, b) => b.s - a.s || a.x.p.name.localeCompare(b.x.p.name, 'he', { 
 function match(pool, toks) {
   const hits = [], more = [];
   for (const x of pool) {
-    let s = 0, lo = 99, fz = false; const why = new Set();
-    for (const t of toks) { let r = tokScore(x, t); if (!r.s && t.parts) { const ps = t.parts.map(q => tokScore(x, q)); if (ps.every(q => q.s >= 2)) r = { s: Math.min(...ps.map(q => q.s)) * .8, f: ps[ps.length - 1].f, fz: true }; } if (!r.s) { lo = 0; break; } s += r.s; lo = Math.min(lo, r.s); why.add(r.f); fz ||= r.fz; }
-    if (lo) (lo >= 1.6 ? hits : more).push({ s, x, fz, why: [...why] });
+    let s = 0, lo = 99, fz = false; const why = new Set(), by = [], sc = [];
+    for (const t of toks) { let r = tokScore(x, t); if (!r.s && t.parts) { const ps = t.parts.map(q => tokScore(x, q)); if (ps.every(q => q.s >= 2)) r = { s: Math.min(...ps.map(q => q.s)) * .8, f: ps[ps.length - 1].f, fz: true }; } if (!r.s) { lo = 0; break; } s += r.s; lo = Math.min(lo, r.s); why.add(r.f); by.push(r.f); sc.push(r.s); fz ||= r.fz; }
+    if (lo) (lo >= 1.6 ? hits : more).push({ s, x, fz, by, sc, why: [...why] });
   }
   // התאמה חזקה בשם או בתיאור: אזכורים אגביים עוברים ל"מוזכר גם ב"
   hits.sort(cmp); const top = hits[0]; if (top && !top.fz) { const num = toks.some(t => isNum(t.w)); for (let i = hits.length - 1; i > 0; i--) { const h = hits[i]; if (h.fz || (!num && h.s < top.s * .62 && !h.why.some(f => f === 'name' || f === 'desc' || f === 'bld'))) more.push(...hits.splice(i, 1)); } }
+  // חיפוש מספר שנמצא בשם של לוח: לוחות שהמספר רק מוזכר אצלם (למשל בשם של גיליון משותף) עוברים ל"מוזכר גם ב"
+  const nt = toks.map((t, i) => isNum(t.w) || t.flat ? i : -1).filter(i => i >= 0), at = h => nt.every(i => ['name', 'desc'].includes(h.by[i]));
+  if (nt.length && hits.some(h => nt.every(i => h.by[i] === 'name' && h.sc[i] >= 8))) for (let i = hits.length - 1; i >= 0; i--) if (!at(hits[i])) more.push(...hits.splice(i, 1));
   return { hits, more: more.sort(cmp) };
 }
 const show = w => w.replace('ביתכנסת', 'בית כנסת').replace('חדרכושר', 'חדר כושר').replace('שחרורעשנ', 'שחרור עשן').replace(/[מנצפכ]$/, c => ({ מ: 'ם', נ: 'ן', צ: 'ץ', פ: 'ף', כ: 'ך' }[c]));

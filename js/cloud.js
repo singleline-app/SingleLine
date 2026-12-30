@@ -15,7 +15,14 @@ const HE = [[/invalid login/i, 'האימייל או הסיסמה שגויים'],
 export const he = e => { const m = String(e?.message || e); return (HE.find(x => x[0].test(m)) || [0, m])[1]; };
 const chk = r => { if (r.error) throw Object.assign(new Error(he(r.error)), { code: r.error.code }); return r.data; };
 const load = () => window.supabase ? Promise.resolve() : (lib ||= new Promise((ok, no) => { const e = document.createElement('script'); e.src = 'lib/supabase.js'; e.onload = ok; e.onerror = () => { lib = null; no(new Error('ספריית הענן לא נטענה')); }; document.head.append(e); }));
-async function client() { const c = config(); if (!c.url || !c.key) return null; await load(); return sb ||= window.supabase.createClient(c.url, c.key, { auth: { storageKey: 'singleline.auth' } }); }
+async function client() {
+  const c = config(); if (!c.url || !c.key) return null; await load(); if (sb) return sb; sb = window.supabase.createClient(c.url, c.key, { auth: { storageKey: 'singleline.auth' } });
+  // השרת ביטל את הכניסה (עובד שהוסר או סיסמה שהוחלפה): נועלים את הנתונים עד כניסה מחדש
+  sb.auth.onAuthStateChange(ev => { if (ev === 'SIGNED_OUT' && st.role) setTimeout(async () => { if (!st.role) return; await forget(); say('צריך להיכנס שוב.'); onStatus('user'); }); }); return sb;
+}
+// נתונים שהגיעו מהענן מוצגים רק למי שמחובר. בלי רשת, מי שכבר נכנס ממשיך לעבוד כרגיל
+export const locked = () => !!S.D.base?.cloud && !st.role;
+export async function restoreMe() { const m = await db.get('kv', 'me').catch(() => null); if (m && config().url) { Object.assign(S.me, m); st.role = m.role; } else if (locked()) S.me.level = 0; return m; }
 const jwtRole = k => { try { return JSON.parse(atob(k.split('.')[1])).role; } catch { return ''; } };
 export function setConfig(url, key) {
   url = url.trim().replace(/\/+$/, '').replace(/\/rest\/v1$/, ''); key = key.trim();
@@ -29,11 +36,10 @@ export function takeInvite() {
   try { const c = JSON.parse(atob(decodeURIComponent(m[1]))), o = config(); return { ...c, change: !!(o.url && o.url !== c.url) }; } catch { return null; }
 }
 export async function start() {
-  const m = await db.get('kv', 'me').catch(() => null);
-  if (m && config().url) { Object.assign(S.me, m); st.role = m.role; }
+  const m = await restoreMe();
   try { const c = await client(); if (!c) return; const { data, error } = await c.auth.getSession(); if (data?.session) await enter(data.session.user); else if (error && /retryable|fetch|network|timeout/i.test(error.name + error.message)) throw error; else if (m) await forget(); } catch { st.down = true; say('אין חיבור לענן כרגע. הנתונים במכשיר זמינים.'); onStatus('down'); }
 }
-const forget = async () => { await db.del('kv', 'me'); Object.assign(S.me, { id: 'local', name: '', level: S.D.base?.cloud ? 1 : 9, notes: true }); st.user = st.role = null; };
+const forget = async () => { const m = await db.get('kv', 'me').catch(() => null); if (m) await db.put('kv', 'last', m); await db.del('kv', 'me'); Object.assign(S.me, { id: 'local', name: '', level: S.D.base?.cloud ? 0 : 9, notes: true }); st.user = st.role = null; };
 export async function login(email, password) {
   const c = await client(); if (!c) throw new Error('קודם מגדירים את החיבור לענן, או פותחים את קישור ההזמנה.');
   const { data, error } = await c.auth.signInWithPassword({ email: email.trim(), password }); if (error) throw new Error(he(error));
@@ -45,14 +51,21 @@ export async function wipeApp() {
   for (const k of await caches.keys()) if (k.startsWith('singleline-')) await caches.delete(k); const mine = new URL('./', location.href).href; for (const r of await navigator.serviceWorker?.getRegistrations() || []) if (r.scope === mine) await r.unregister(); location.reload();
 }
 export async function logout(wipe) {
-  if (sb) await sb.auth.signOut({ scope: 'local' }); await forget(); say('מנותק');
+  st.role = null; if (sb) await sb.auth.signOut({ scope: 'local' }); await forget(); say('מנותק');
   if (wipe) await wipeApp();
+}
+// עובד שהמנהל הסיר: אחרי אישור כפול מהשרת, הנתונים והגיליונות נמחקים מהמכשיר שלו
+async function gone() {
+  const m = await db.get('kv', 'me').catch(() => null) || await db.get('kv', 'last').catch(() => null); if (!m || m.id !== st.user?.id || m.role === 'admin' || !S.D.base?.cloud) return false;
+  const { data, error } = await sb.rpc('lvl'); if (error || data !== 0) return false;
+  st.role = null; for (const s of ['files', 'items']) await db.clear(s); for (const k of ['data', 'me', 'last', 'rev', 'conf']) await db.del('kv', k); S.items.clear(); S.D.base = null; S.conf.v = null; S.build();
+  await sb.auth.signOut({ scope: 'local' }).catch(() => {}); st.user = null; S.me.level = 0; say('הגישה שלך לאפליקציה הוסרה, והנתונים נמחקו מהמכשיר. לשאלות פנה למנהל.'); onStatus('gone'); return true;
 }
 async function enter(user, fresh) {
   st.user = user; const { data, error } = await sb.from('members').select('role,name,notes').eq('user_id', user.id).maybeSingle();
   if (error) { if (NET.test(error.message)) { st.down = true; onStatus('down'); } say(he(error)); if (fresh) throw new Error(he(error)); return; }
-  if (!data) { st.role = null; S.me.level = 0; say('המשתמש לא מורשה. המנהל צריך להוסיף אותו.'); return; }
-  const old = await db.get('kv', 'me').catch(() => null), full = !old || old.id !== user.id || old.role !== data.role || old.notes !== data.notes;
+  if (!data) { if (await gone()) return; st.role = null; S.me.level = 0; say('המשתמש לא מורשה. המנהל צריך להוסיף אותו.'); return; }
+  const old = await db.get('kv', 'me').catch(() => null) || await db.get('kv', 'last').catch(() => null), full = !old || old.id !== user.id || old.role !== data.role || old.notes !== data.notes;
   st.role = data.role; Object.assign(S.me, { id: user.id, name: data.name, level: LV[data.role] || 1, notes: data.notes || data.role === 'admin', role: data.role });
   await db.put('kv', 'me', { ...S.me });
   if (full) { await db.put('kv', 'rev', 0); if (old && old.id !== user.id) await S.drop([...S.items.values()].filter(i => !i.dirty).map(i => i.id)); }
@@ -64,7 +77,7 @@ async function enter(user, fresh) {
 export async function folks() { const { data } = await sb.rpc('people'); if (data) { S.people.clear(); data.forEach(p => S.people.set(p.user_id, p)); } }
 
 let running = null, again = false, tm = 0;
-export const sync = first => { if (!st.role || !sb) return Promise.resolve(); if (running) { again = true; return running; } return running = (async () => { try { await push(); await pullBase(); await pullItems(first); st.down = false; st.wait = [...S.items.values()].filter(i => i.dirty && !i.bad).length; say(st.wait ? `${st.wait} שינויים ממתינים לעלות` : 'מעודכן'); } catch (e) { st.wait = [...S.items.values()].filter(i => i.dirty).length; say(he(e)); if (NET.test(String(e?.message || e))|| /אין תשובה/.test(String(e?.message))) { st.down = true; onStatus('down'); } } finally { running = null; if (again) { again = false; later(); } } })(); };
+export const sync = first => { if (!st.role || !sb) return Promise.resolve(); if (running) { again = true; return running; } return running = (async () => { try { await push(); await pullBase(); if (!st.role) return; await pullItems(first); st.down = false; st.wait = [...S.items.values()].filter(i => i.dirty && !i.bad).length; say(st.wait ? `${st.wait} שינויים ממתינים לעלות` : 'מעודכן'); } catch (e) { st.wait = [...S.items.values()].filter(i => i.dirty).length; say(he(e)); if (NET.test(String(e?.message || e))|| /אין תשובה/.test(String(e?.message))) { st.down = true; onStatus('down'); } } finally { running = null; if (again) { again = false; later(); } } })(); };
 const later = () => { clearTimeout(tm); tm = setTimeout(() => sync(), 700); };
 S.setPush(later);
 async function push() {
@@ -89,7 +102,9 @@ async function pullItems(first) {
 }
 const PARTS = ['panels', 'notes', 'files'];
 export async function pullBase() {
-  const m = chk(await sb.from('entities').select('data').eq('id', 'v2:meta').maybeSingle()); if (!m) return;
+  const two = chk(await sb.from('entities').select('id,data').in('id', ['v2:meta', 'v2:conf'])), m = two.find(x => x.id === 'v2:meta'), cf = two.find(x => x.id === 'v2:conf')?.data, mine = S.conf.v;
+  if (mine?.dirty && isAdmin()) { const v = { at: mine.at, kinds: mine.kinds }; chk(await sb.from('entities').upsert({ id: 'v2:conf', data: v, updated_at: Date.now(), deleted: false })); if (S.conf.v === mine) await S.setConf(v); } else if (cf && cf.at !== mine?.at) await S.setConf(cf);
+  if (!m) { if (!isAdmin()) await gone(); return; }
   const cur = S.D.base; if (cur?.meta?.at === m.data.at && !!cur.notes?.length === !!(S.me.notes && m.data.notes)) return; if (isAdmin() && !cur?.cloud && cur?.meta?.at > m.data.at) return;
   const r = chk(await sb.from('entities').select('id,data').in('id', PARTS.map(p => 'v2:' + p))), d = { meta: m.data, notes: [], cloud: true }; for (const x of r) d[x.id.slice(3)] = x.data.rows;
   if (Array.isArray(d.panels) && Array.isArray(d.files)) await S.setBase(d);

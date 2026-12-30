@@ -13,7 +13,11 @@ export const uid = () => Date.now().toString(36) + Math.random().toString(36).sl
 export const can = l => me.level >= l;
 export const nameOf = id => id === me.id || id === 'local' ? 'אני' : people.get(id)?.name || 'משתמש שהוסר';
 
+// הגדרות משותפות לכולם (צבעי הזנה). רק המנהל משנה, והן עולות לענן כשורה אחת קטנה
+export const conf = { v: null };
+export async function setConf(v) { conf.v = v; await db.put('kv', 'conf', v); emit('data'); if (v.dirty) pushHook(); }
 export async function load() {
+  conf.v = await db.get('kv', 'conf').catch(() => null) || null;
   for (const it of await db.all('items')) items.set(it.id, it);
   D.base = await db.get('kv', 'data').catch(() => null); build();
 }
