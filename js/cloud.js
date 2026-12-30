@@ -121,19 +121,25 @@ async function upFile(k, w) {
 export async function publish() {
   if (!isAdmin()) throw new Error('רק המנהל יכול לפרסם'); const d = S.D.base; if (st.busy || !d) return; st.busy = true;
   try {
-    for (const w of ['v2', 'n']) (await listDir(w)).forEach(x => inCloud.add(w + '/' + x.name));
+    inCloud.clear(); for (const w of ['v2', 'n']) (await listDir(w)).forEach(x => inCloud.add(w + '/' + x.name));
     const need = d.files.flatMap(f => ['clean', 'marked'].filter(w => f[w] && !inCloud.has(at(f[w], w))).map(w => [f[w], w])); const xs = d.meta.src || {}; for (const [k, w] of [[xs.panels, 'xp'], [xs.notes, 'xn']]) if (k && !inCloud.has(at(k, w))) need.push([k, w]); let n = 0;
     for (const [k, w] of need) { say(`מעלה קבצים ${++n} מתוך ${need.length}`); if (!await db.get('files', k)) throw new Error('קובץ חסר במכשיר. טען שוב את התיקייה.'); await upFile(k, w); }
     say('מעדכן נתונים'); const now = Date.now(), row = (id, x) => ({ id: 'v2:' + id, data: x, updated_at: now, deleted: false });
-    chk(await sb.from('entities').upsert(PARTS.map(p => row(p, { rows: d[p] })))); chk(await sb.from('entities').upsert(row('meta', d.meta))); await S.absorb(); say(`פורסם. ${need.length} קבצים הועלו.`);
+    chk(await sb.from('entities').upsert(PARTS.map(p => row(p, { rows: d[p] })))); chk(await sb.from('entities').upsert(row('meta', d.meta))); await S.absorb();
+    const old = await cleanOld().catch(() => 0); say(`פורסם. ${need.length} קבצים הועלו${old ? `, ${old} ישנים נמחקו` : ''}.`);
   } catch (e) { say('הפרסום נכשל: ' + he(e)); throw new Error(he(e)); } finally { st.busy = false; }
 }
-// קבצים בענן שאף גיליון לא משתמש בהם יותר
-export async function orphans() {
-  const use = new Set(); for (const f of S.D.base?.files || []) for (const w of ['clean', 'marked']) if (f[w]) use.add(at(f[w], w)); const xs = S.D.meta?.src || {}; if (xs.panels) use.add(at(xs.panels, 'xp')); if (xs.notes) use.add(at(xs.notes, 'xn')); for (const i of S.items.values()) if (i.kind === 'file') for (const w of ['clean', 'marked']) if (i.data.f?.[w]) use.add(at(i.data.f[w], w));
-  const o = []; for (const d of ['', 'v2', 'n']) for (const x of await listDir(d)) { const p = (d ? d + '/' : '') + x.name; if (!use.has(p)) o.push({ p, size: x.metadata?.size || 0 }); } return o;
+// אחרי פרסום: מוחקים מהענן קבצים שאף גיליון לא משתמש בהם יותר. בודקים גם מול הפריטים שבענן (אולי עובד הוסיף גיליון), ולא נוגעים בקובץ שעלה בשעה האחרונה
+async function cleanOld() {
+  if (!S.D.base?.files?.length) return 0;
+  const use = new Set(), add = f => { for (const w of ['clean', 'marked']) if (f?.[w]) use.add(at(f[w], w)); };
+  S.D.base.files.forEach(add); const xs = S.D.base.meta.src || {}; if (xs.panels) use.add(at(xs.panels, 'xp')); if (xs.notes) use.add(at(xs.notes, 'xn'));
+  for (const i of S.items.values()) if (i.kind === 'file') add(i.data.f);
+  for (let o = 0; ; o += 1000) { const d = chk(await sb.from('items').select('data').eq('kind', 'file').order('id').range(o, o + 999)); d.forEach(x => add(x.data?.f)); if (d.length < 1000) break; }
+  const old = [], before = Date.now() - 36e5; for (const d of ['v2', 'n']) for (const x of await listDir(d)) { const p = d + '/' + x.name; if (!use.has(p) && /^[0-9a-f]{64}\.(pdf|xlsx)$/.test(x.name) && Date.parse(x.created_at) < before) old.push(p); }
+  for (let i = 0; i < old.length; i += 100) { const a = old.slice(i, i + 100); chk(await sb.storage.from('plans').remove(a)); a.forEach(p => inCloud.delete(p)); }
+  return old.length;
 }
-export const removeFiles = async p => chk(await sb.storage.from('plans').remove(p));
 export async function fetchFile(key, w = 'clean') {
   const l = await db.get('files', key); if (l) return l;
   if (!st.role || !sb) throw new Error('הקובץ לא נמצא במכשיר. צריך להתחבר לענן או לטעון את התיקייה.');
