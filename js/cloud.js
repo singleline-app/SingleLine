@@ -1,5 +1,6 @@
 // סנכרון עם Supabase. entities: נתוני הבסיס. items: עריכות, סימונים ורשימות. plans: דלי פרטי של PDF.
 // המפתח כאן ציבורי. ההרשאות נאכפות בשרת (RLS), לא במסך. מורידים רק מה שהשתנה, כדי לחסוך תעבורה.
+import * as pages from './pages.js';
 import * as db from './db.js';
 import * as S from './store.js';
 const CFG = 'singleline.cloud', PATH = { clean: ['v2/', '.pdf'], marked: ['n/', '.pdf'], xp: ['v2/', '.xlsx'], xn: ['n/', '.xlsx'] }, at = (k, w) => PATH[w][0] + k + PATH[w][1], LV = { admin: 9, edit: 3, mark: 2, view: 1 };
@@ -47,6 +48,7 @@ export async function login(email, password) {
 }
 // מוחק רק את מה ששייך לאפליקציה הזו. אפליקציות אחרות באותו אתר לא נפגעות. החיבור לענן נשאר, כדי שאפשר יהיה להיכנס שוב
 export async function wipeApp() {
+  await pages.clear();
   for (const s of ['kv', 'files', 'items']) await db.clear(s); for (const k of Object.keys(localStorage)) if (k.startsWith('singleline.') && k !== CFG) localStorage.removeItem(k);
   for (const k of await caches.keys()) if (k.startsWith('singleline-')) await caches.delete(k); const mine = new URL('./', location.href).href; for (const r of await navigator.serviceWorker?.getRegistrations() || []) if (r.scope === mine) await r.unregister(); location.reload();
 }
@@ -58,7 +60,7 @@ export async function logout(wipe) {
 async function gone() {
   const m = await db.get('kv', 'me').catch(() => null) || await db.get('kv', 'last').catch(() => null); if (!m || m.id !== st.user?.id || m.role === 'admin' || !S.D.base?.cloud) return false;
   const { data, error } = await sb.rpc('lvl'); if (error || data !== 0) return false;
-  st.role = null; for (const s of ['files', 'items']) await db.clear(s); for (const k of ['data', 'me', 'last', 'rev', 'conf']) await db.del('kv', k); S.items.clear(); S.D.base = null; S.conf.v = null; S.build();
+  st.role = null; await pages.clear(); for (const s of ['files', 'items']) await db.clear(s); for (const k of ['data', 'me', 'last', 'rev', 'conf']) await db.del('kv', k); S.items.clear(); S.D.base = null; S.conf.v = null; S.build();
   await sb.auth.signOut({ scope: 'local' }).catch(() => {}); st.user = null; S.me.level = 0; say('הגישה שלך לאפליקציה הוסרה, והנתונים נמחקו מהמכשיר. לשאלות פנה למנהל.'); onStatus('gone'); return true;
 }
 async function enter(user, fresh) {

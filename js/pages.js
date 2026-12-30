@@ -1,0 +1,7 @@
+// תמונות של גיליונות שכבר נפתחו, במכשיר בלבד: בפתיחה חוזרת הגיליון מוצג מיד. מסד נפרד עם תקרת נפח, והישנות נמחקות. כל תקלה כאן = פתיחה רגילה
+let dbp; const MAX = (Math.min(screen.width, screen.height) < 900 ? 40 : 150) * 1048576;
+const open = () => dbp ||= new Promise((res, rej) => { const r = indexedDB.open('singleline-pages', 1); r.onupgradeneeded = () => { r.result.createObjectStore('img'); r.result.createObjectStore('meta', { keyPath: 'k' }); }; r.onsuccess = () => { r.result.onversionchange = () => { r.result.close(); dbp = null; }; res(r.result); }; r.onerror = () => { dbp = null; rej(r.error); }; });
+async function tx(f) { const t = (await open()).transaction(['img', 'meta'], 'readwrite'); return new Promise((res, rej) => { const o = {}; t.oncomplete = () => res(o); t.onerror = t.onabort = () => rej(t.error); f(t.objectStore('img'), t.objectStore('meta'), o); }); }
+export const get = k => tx((i, m, o) => { i.get(k).onsuccess = e => { o.b = e.target.result; }; m.get(k).onsuccess = e => { const v = e.target.result; if (v) { o.w = v.w; o.h = v.h; m.put({ ...v, t: Date.now() }); } }; }).then(o => o.b && o.w ? o : null).catch(() => null);
+export const put = (k, b, w, h) => tx((i, m) => { i.put(b, k); m.put({ k, w, h, s: b.size, t: Date.now() }); m.getAll().onsuccess = e => { let n = 0; for (const v of e.target.result.sort((a, c) => c.t - a.t)) if ((n += v.s) > MAX && v.k !== k) { i.delete(v.k); m.delete(v.k); } }; }).catch(() => {});
+export const clear = () => tx((i, m) => { i.clear(); m.clear(); }).catch(() => {});

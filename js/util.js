@@ -36,6 +36,7 @@ export function form(title, fields, vals = {}, { ok = 'שמור', extra = '', wi
 export const ask = (t, yes = 'אישור', cls = 'pri', body = '') => dialog(t, body || '', { foot: `<button class="${cls}" data-v="1">${yes}</button><button data-x>ביטול</button>` }).then(v => v === '1');
 export const menu = (title, L) => dialog(title, `<div class="menu">${L.filter(Boolean).map(([v, i, t, sub, c]) => `<button data-v="${v}" class="${c || ''}">${ic(i)}<span><b>${t}</b>${sub ? `<small>${sub}</small>` : ''}</span></button>`).join('')}</div>`);
 const P = {
+  poly: '<path d="M4 18 9 8l7 7 4-10"/><circle cx="4" cy="18" r="1.6"/><circle cx="9" cy="8" r="1.6"/><circle cx="16" cy="15" r="1.6"/><circle cx="20" cy="5" r="1.6"/>', turn: '<path d="M20 12a8 8 0 1 1-2.4-5.7L21 9"/><path d="M21 3v6h-6"/>', turnl: '<path d="M4 12a8 8 0 1 0 2.4-5.7L3 9"/><path d="M3 3v6h6"/>', full: '<path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/>', unfull: '<path d="M20 10h-6V4M14 10l7-7M4 14h6v6M10 14l-7 7"/>', group: '<rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/><path d="M15 7h4v4M9 17H5v-4"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>',
   panel: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="m13 7-4 6h6l-4 5"/>',
   file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/>',
