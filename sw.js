@@ -1,6 +1,6 @@
 // קליפת האפליקציה נשמרת לעבודה בלי אינטרנט. נתונים וקבצים נשמרים ב-IndexedDB ולא כאן.
 // כל השמות מתחילים ב-singleline, ומוחקים רק אותם: אפליקציות אחרות באותו אתר לא נפגעות.
-const C = 'singleline-3.6.3';
+const C = 'singleline-3.6.4';
 const A = ['./', 'index.html', 'manifest.json', 'css/app.css', 'icons/icon-192.png', 'icons/icon-512.png', 'lib/pdf.min.mjs', 'lib/pdf.worker.min.mjs', 'lib/supabase.js', 'lib/pdf-lib.min.js', 'lib/fonts/plex-hebrew-400.woff2', 'lib/fonts/plex-hebrew-600.woff2', 'lib/fonts/plex-latin-400.woff2', 'lib/fonts/plex-latin-600.woff2', ...['app', 'boards', 'cloud', 'db', 'exporter', 'filter', 'importer', 'kinds', 'lists', 'marks', 'nav', 'pages', 'search', 'shapes', 'store', 'team', 'update', 'util', 'version', 'viewer', 'xlsx'].map(f => `js/${f}.js`)];
 const fill = () => caches.open(C).then(c => c.addAll(A.map(u => new Request(u, { cache: 'reload' }))));
 // גרסה חדשה מחכה עד שהמשתמש לוחץ "עדכן", כדי לא להחליף קבצים באמצע עבודה

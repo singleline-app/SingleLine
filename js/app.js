@@ -333,7 +333,9 @@ async function backupReminder() {
 const theme = () => { const t = LS('theme'); t ? document.documentElement.dataset.theme = t : delete document.documentElement.dataset.theme; }; theme();
 (async () => {
   const inv = cloud.takeInvite(); nav_.replace({ t: 'p' }); if (inv && (!inv.change || await ask('חיבור לענן אחר', 'חבר', 'pri', '<p>הקישור מחבר את האפליקציה לענן אחר מזה שמוגדר במכשיר.</p>'))) try { cloud.setConfig(inv.url, inv.key); toast('החיבור הוגדר. עכשיו נכנסים עם האימייל והסיסמה.', 5000); } catch (e) { toast(e.message); }
-  await S.load(); await cloud.restoreMe(); render(); await cloud.start(); render(true); keep();
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) cloud.sync(true); }); addEventListener('online', () => cloud.st.role ? cloud.sync(true) : cloud.start());
+  await S.load(); await cloud.restoreMe(); render(); keep();
+  // לא מחכים לענן: ברשת חלשה האפליקציה, בדיקת העדכון וההאזנה לרשת פועלות מיד
+  cloud.start().then(() => { stale = true; keep(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) cloud.resume(true); }); addEventListener('online', () => cloud.resume(true));
   await update.init(); setTimeout(backupReminder, 4000);
 })();

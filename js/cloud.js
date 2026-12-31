@@ -6,7 +6,7 @@ import * as S from './store.js';
 const CFG = 'singleline.cloud', PATH = { clean: ['v2/', '.pdf'], marked: ['n/', '.pdf'], xp: ['v2/', '.xlsx'], xn: ['n/', '.xlsx'] }, at = (k, w) => PATH[w][0] + k + PATH[w][1], LV = { admin: 9, edit: 3, mark: 2, view: 1 };
 export const ROLES = { view: 'צפייה בלבד', mark: 'צפייה וסימון על תוכניות', edit: 'עריכה מלאה', admin: 'מנהל' };
 export const st = { user: null, role: null, msg: 'לא מחובר', busy: false, wait: 0, down: false };
-let sb = null, onStatus = () => {}, lib, timer = 0;
+let sb = null, onStatus = () => {}, lib, timer = 0, entered = false, starting = null;
 export const listen = f => { onStatus = f; };
 const say = m => { st.msg = m; onStatus('status'); };
 export const config = () => { try { return JSON.parse(localStorage.getItem(CFG) || '{}'); } catch { return {}; } };
@@ -16,10 +16,18 @@ const HE = [[/cloud-quota/, 'מכסת הענן נגמרה. השינויים שמ
 export const he = e => { const m = String(e?.message || e); return (HE.find(x => x[0].test(m)) || [0, m])[1]; };
 const chk = r => { if (r.error) throw Object.assign(new Error(he(r.error)), { code: r.error.code }); return r.data; };
 const load = () => window.supabase ? Promise.resolve() : (lib ||= new Promise((ok, no) => { const e = document.createElement('script'); e.src = 'lib/supabase.js'; e.onload = ok; e.onerror = () => { lib = null; no(new Error('ספריית הענן לא נטענה')); }; document.head.append(e); }));
-// חריגה ממכסה (402) נחשבת כמו "אין רשת": לא מנתקים את המשתמש ולא מוותרים על שינויים
-const quotaFetch = async (u, o) => { const r = await fetch(u, o); if (r.status === 402) throw new TypeError('Failed to fetch: cloud-quota'); return r; };
+// תקלה זמנית (מכסה 402, עומס 429, שרת מושהה או תקול) ובקשה שנתקעה נחשבות כמו "אין רשת": לא מנתקים את המשתמש ולא מוותרים על שינויים
+const TEMP = s => s === 402 || s === 408 || s === 429 || s >= 500;
+async function safeFetch(u, o = {}) {
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), String(u).includes('/storage/') ? 180000 : 45000); o.signal?.addEventListener('abort', () => stop.abort());
+  try {
+    const r = await fetch(u, { ...o, signal: stop.signal }); if (TEMP(r.status)) throw new TypeError('Failed to fetch: cloud-' + (r.status === 402 ? 'quota' : r.status));
+    // קוראים את כל התשובה כאן, כדי שגם תשובה שנתקעה באמצע תיעצר בזמן
+    const body = await r.arrayBuffer(); return new Response([204, 205, 304].includes(r.status) ? null : body, r);
+  } catch (e) { throw stop.signal.aborted ? new TypeError('Failed to fetch: cloud-timeout') : e; } finally { clearTimeout(timer); }
+}
 async function client() {
-  const c = config(); if (!c.url || !c.key) return null; await load(); if (sb) return sb; sb = window.supabase.createClient(c.url, c.key, { auth: { storageKey: 'singleline.auth' }, global: { fetch: quotaFetch } });
+  const c = config(); if (!c.url || !c.key) return null; await load(); if (sb) return sb; sb = window.supabase.createClient(c.url, c.key, { auth: { storageKey: 'singleline.auth' }, db: { retry: false }, global: { fetch: safeFetch } });
   // השרת ביטל את הכניסה (עובד שהוסר או סיסמה שהוחלפה): נועלים את הנתונים עד כניסה מחדש
   sb.auth.onAuthStateChange(ev => { if (ev === 'SIGNED_OUT' && st.role) setTimeout(async () => { if (!st.role) return; await forget(); say('צריך להיכנס שוב.'); onStatus('user'); }); }); return sb;
 }
@@ -38,11 +46,15 @@ export function takeInvite() {
   const m = /[#&]join=([^&]+)/.exec(location.hash); if (!m) return null; history.replaceState(null, '', location.pathname);
   try { const c = JSON.parse(atob(decodeURIComponent(m[1]))), o = config(); return { ...c, change: !!(o.url && o.url !== c.url) }; } catch { return null; }
 }
-export async function start() {
+export const start = () => starting ||= connect().finally(() => { starting = null; });
+// חזרה לאפליקציה, חזרת הרשת או הזמן הקבוע: אם ההתחברות עוד לא הושלמה (פתיחה בלי רשת) משלימים אותה, אחרת מסנכרנים
+export const resume = first => entered && st.role ? sync(first) : start();
+async function connect() {
+  timer ||= setInterval(() => { if (!document.hidden) resume(); }, 300000);
   const m = await restoreMe();
   try { const c = await client(); if (!c) return; const { data, error } = await c.auth.getSession(); if (data?.session) await enter(data.session.user); else if (error && /retryable|fetch|network|timeout/i.test(error.name + error.message)) throw error; else if (m) await forget(); } catch { st.down = true; say('אין חיבור לענן כרגע. הנתונים במכשיר זמינים.'); onStatus('down'); }
 }
-const forget = async () => { const m = await db.get('kv', 'me').catch(() => null); if (m) await db.put('kv', 'last', m); await db.del('kv', 'me'); Object.assign(S.me, { id: 'local', name: '', level: S.D.base?.cloud ? 0 : 9, notes: true }); st.user = st.role = null; };
+const forget = async () => { const m = await db.get('kv', 'me').catch(() => null); if (m) await db.put('kv', 'last', m); await db.del('kv', 'me'); Object.assign(S.me, { id: 'local', name: '', level: S.D.base?.cloud ? 0 : 9, notes: true }); st.user = st.role = null; entered = false; };
 export async function login(email, password) {
   const c = await client(); if (!c) throw new Error('קודם מגדירים את החיבור לענן, או פותחים את קישור ההזמנה.');
   const { data, error } = await c.auth.signInWithPassword({ email: email.trim(), password }); if (error) throw new Error(he(error));
@@ -75,8 +87,7 @@ async function enter(user, fresh) {
   if (full) { await db.put('kv', 'rev', 0); if (old && old.id !== user.id) await S.drop([...S.items.values()].filter(i => !i.dirty).map(i => i.id)); }
   // עריכות שנעשו במכשיר לפני הכניסה עוברות לבעלות המשתמש
   for (const it of S.items.values()) if (it.owner === 'local') { it.owner = user.id; it.dirty ||= Date.now(); await db.put('items', it.id, it); }
-  await folks(); S.build(); say('מחובר'); await sync(true); onStatus('user');
-  clearInterval(timer); timer = setInterval(() => { if (!document.hidden) sync(); }, 300000);
+  await folks(); S.build(); entered = true; say('מחובר'); await sync(true); onStatus('user');
 }
 export async function folks() { const { data } = await sb.rpc('people'); if (data) { S.people.clear(); data.forEach(p => S.people.set(p.user_id, p)); } }
 
@@ -91,9 +102,11 @@ async function push() {
   const send = async a => { const d = chk(await sb.from('items').upsert(a.map(row)).select('id,rev')), rv = new Map(d.map(x => [x.id, x.rev])), up = []; for (const i of a) { const c = S.items.get(i.id); if (c && c.dirty === i.dirty) c.dirty = 0; if (c) { c.rev = rv.get(c.id) || c.rev; up.push([c.id, c]); } } await db.putMany('items', up); };
   for (let i = 0; i < L.length; i += 100) {
     const a = L.slice(i, i + 100);
-    try { await send(a); } catch (e) { if (!e.code) throw e; for (const x of a) try { await send([x]); } catch (y) { if (!y.code) throw y; await reject(x, y); } }
+    try { await send(a); } catch (e) { if (!e.code) throw e; for (const x of a) try { await send([x]); } catch (y) { if (!y.code) throw y; if (DENIED.test(y.code)) await reject(x, y); } }
   }
 }
+// סירוב אמיתי: אין הרשאה (42501) או נתון לא תקין (22, 23). כל תקלה אחרת: השינוי נשאר במכשיר וינסה שוב
+const DENIED = /^(42501|2[23])/;
 // השרת סירב: מחזירים את מה שיש בענן ומודיעים
 async function reject(x, e) {
   const { data, error } = await sb.from('items').select('*').eq('id', x.id).maybeSingle(); if (error) throw error; x.dirty = 0; x.rev = -1; if (data) await S.fromCloud([data]); else await S.drop([x.id]); onStatus('denied', e.message);
@@ -142,9 +155,13 @@ async function cleanOld() {
   for (let i = 0; i < old.length; i += 100) { const a = old.slice(i, i + 100); chk(await sb.storage.from('plans').remove(a)); a.forEach(p => inCloud.delete(p)); }
   return old.length;
 }
+const getting = new Map(); // קובץ שכבר בהורדה: מחכים לו ולא מורידים שוב
 export async function fetchFile(key, w = 'clean') {
   const l = await db.get('files', key); if (l) return l;
   if (!st.role || !sb) throw new Error('הקובץ לא נמצא במכשיר. צריך להתחבר לענן או לטעון את התיקייה.');
+  let job = getting.get(key); if (!job) getting.set(key, job = download(key, w).finally(() => getting.delete(key))); return job;
+}
+async function download(key, w) {
   const { data, error } = await sb.storage.from('plans').download(at(key, w)); if (error) throw new Error('הורדת הקובץ נכשלה. בדוק את החיבור לאינטרנט.');
   try { await db.put('files', key, data); } catch { /* אין מקום במכשיר, מציגים בלי לשמור */ } return data;
 }
